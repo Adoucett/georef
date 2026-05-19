@@ -1,0 +1,2240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GeoRef v4 | Web Georeferencer</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+<style>
+  :root {
+    --bg-app: #0f1419; --bg-panel: #1a202c; --bg-sidebar: #0b0f14;
+    --border: #2d3748; --border-strong: #4a5568;
+    --primary: #00d4aa; --primary-hover: #00b38f; --primary-soft: rgba(0,212,170,.15);
+    --text-main: #edf2f7; --text-muted: #a0aec0; --text-dim: #718096;
+    --danger: #f56565; --warn: #ed8936; --ok: #48bb78;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; font-family: 'Inter', system-ui, sans-serif;
+    background: var(--bg-app); color: var(--text-main); font-size: 13px; }
+
+  #app { display: flex; flex-direction: column; height: 100vh; }
+
+  /* Header */
+  header {
+    height: 52px; background: var(--bg-sidebar); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; padding: 0 14px; justify-content: space-between;
+    gap: 16px; flex-shrink: 0; z-index: 100;
+  }
+  .brand { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+  .brand-icon { width: 28px; height: 28px; background: var(--primary); border-radius: 6px;
+    display: flex; align-items: center; justify-content: center; color: #0b0f14; font-size: 14px; }
+  .brand small { color: var(--text-muted); font-weight: 500; margin-left: 6px; font-size: 12px; }
+  .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+  button, .btn {
+    background: var(--bg-panel); border: 1px solid var(--border); color: var(--text-main);
+    padding: 6px 12px; border-radius: 6px; cursor: pointer; display: inline-flex;
+    align-items: center; gap: 6px; font-size: 12px; font-weight: 500;
+    transition: all .15s; font-family: inherit;
+  }
+  button:hover:not(:disabled), .btn:hover:not(:disabled) { background: var(--border); border-color: var(--border-strong); }
+  button.primary, .btn.primary { background: var(--primary); color: #0b0f14; border-color: var(--primary); font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: var(--primary-hover); }
+  button.active { background: var(--primary); color: #0b0f14; border-color: var(--primary); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  button:focus-visible, select:focus-visible, input:focus-visible {
+    outline: 2px solid var(--primary); outline-offset: 1px;
+  }
+  button.danger { color: var(--danger); border-color: var(--border); }
+  button.danger:hover:not(:disabled) { background: rgba(245,101,101,.1); border-color: var(--danger); }
+
+  select, input[type=text], input[type=number] {
+    background: var(--bg-app); border: 1px solid var(--border); color: var(--text-main);
+    padding: 6px 8px; border-radius: 4px; font-size: 12px; font-family: inherit; outline: none;
+  }
+  select:focus, input:focus { border-color: var(--primary); }
+  input[type=range] { width: 100%; accent-color: var(--primary); }
+  /* Inside floating panels, selects should fill the panel width — V2 did this
+     by default. Without it, <select> sizes to its longest option (~150px)
+     in a 240px panel and looks broken/missing. */
+  .panel select { width: 100%; }
+
+  /* Workspace */
+  #workspace { flex: 1; display: flex; min-height: 0; position: relative; }
+
+  #img-pane, #map-pane {
+    flex: 1; min-width: 200px; position: relative; overflow: hidden;
+    background: #000; border-right: 1px solid var(--border);
+  }
+  #map-pane { border-right: none; }
+  #splitter {
+    width: 4px; background: var(--border); cursor: col-resize; flex-shrink: 0;
+    position: relative; z-index: 50;
+  }
+  #splitter:hover { background: var(--primary); }
+
+  /* Image pane */
+  #img-stage {
+    position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform;
+  }
+  #source-img { display: block; user-select: none; pointer-events: none; }
+  #img-markers { position: absolute; top: 0; left: 0; width: 0; height: 0; pointer-events: none; }
+  #img-empty {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
+    text-align: center; color: var(--text-muted); pointer-events: none;
+  }
+  #img-empty i { font-size: 48px; opacity: 0.2; margin-bottom: 12px; }
+  #img-empty { pointer-events: auto; }
+  #img-empty h3 { margin: 0 0 4px 0; font-size: 16px; color: var(--text-main); }
+  #img-empty p { margin: 0 0 14px 0; font-size: 12px; }
+  #img-empty .btn-row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+  #img-empty .primary { padding: 10px 18px; font-size: 13px; }
+
+  .pane-label {
+    position: absolute; top: 10px; left: 10px; z-index: 1000;
+    background: rgba(11,15,20,.85); border: 1px solid var(--border);
+    padding: 4px 10px; border-radius: 4px; font-size: 11px;
+    color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: .5px;
+    backdrop-filter: blur(4px);
+  }
+
+  .pane-coord {
+    position: absolute; bottom: 10px; left: 10px; z-index: 1000;
+    background: rgba(11,15,20,.85); border: 1px solid var(--border);
+    padding: 4px 10px; border-radius: 4px; font-size: 11px;
+    color: var(--text-muted); font-family: 'SF Mono', Menlo, monospace;
+    backdrop-filter: blur(4px);
+  }
+
+  .img-ctrls {
+    position: absolute; top: 10px; right: 10px; z-index: 1000; display: flex; gap: 4px;
+  }
+  .img-ctrls button { background: rgba(11,15,20,.85); backdrop-filter: blur(4px); padding: 5px 9px; }
+
+  /* Markers */
+  #img-markers { --gcp-scale: 1; }
+  .gcp-img-marker {
+    position: absolute; width: 22px; height: 22px;
+    transform: translate(-50%,-50%) scale(var(--gcp-scale));
+    transform-origin: center center;
+    border-radius: 50%; border: 2px solid white; font-size: 11px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; color: white;
+    background: var(--danger); box-shadow: 0 2px 6px rgba(0,0,0,.5);
+    cursor: move; pointer-events: auto; user-select: none; z-index: 10;
+  }
+  .gcp-img-marker.selected { outline: 3px solid var(--primary); outline-offset: 2px; }
+  .gcp-img-marker.high-err { background: var(--warn); }
+  .gcp-img-marker.worst-err { background: var(--danger); animation: pulse 1.5s infinite; }
+  @keyframes pulse { 0%,100% { box-shadow: 0 2px 6px rgba(0,0,0,.5), 0 0 0 0 rgba(245,101,101,.7); } 50% { box-shadow: 0 2px 6px rgba(0,0,0,.5), 0 0 0 6px rgba(245,101,101,0); } }
+
+  .gcp-map-icon {
+    width: 22px; height: 22px; border-radius: 50%; border: 2px solid white;
+    background: var(--primary); color: #0b0f14; font-size: 11px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 2px 6px rgba(0,0,0,.5);
+  }
+  .gcp-map-icon.selected { outline: 3px solid var(--danger); outline-offset: 2px; }
+  .gcp-map-icon.high-err { background: var(--warn); }
+  .gcp-map-icon.worst-err { background: var(--danger); color: white; }
+
+  /* Floating UI */
+  .panel {
+    position: absolute; background: var(--bg-panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 12px; z-index: 1000;
+    box-shadow: 0 8px 24px rgba(0,0,0,.4); backdrop-filter: blur(6px);
+  }
+  .panel h4 {
+    margin: 0 0 8px 0; font-size: 10px; color: var(--text-muted);
+    text-transform: uppercase; letter-spacing: .5px; font-weight: 600;
+  }
+  .panel .row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .panel .row:last-child { margin-bottom: 0; }
+  .panel .row > label { font-size: 11px; color: var(--text-muted); flex: 1; }
+
+  #map-ctrl-panel { top: 10px; right: 10px; width: 240px; }
+
+  /* Workflow bar */
+  #workflow-bar {
+    position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: var(--bg-panel); border: 1px solid var(--border);
+    padding: 6px; border-radius: 999px; display: flex; gap: 4px; z-index: 1000;
+    box-shadow: 0 4px 20px rgba(0,0,0,.5); align-items: center;
+  }
+  #workflow-bar button {
+    border-radius: 999px; padding: 8px 14px; font-size: 12px;
+    background: transparent; border: none; white-space: nowrap;
+  }
+  #workflow-bar button.active {
+    background: var(--primary); color: #0b0f14; font-weight: 600;
+  }
+  #workflow-bar .ready-cta {
+    background: var(--primary); color: #0b0f14; font-weight: 700;
+    animation: ready-pulse 2s ease-in-out infinite;
+  }
+  #workflow-bar .ready-cta:hover:not(:disabled) { background: var(--primary-hover); }
+  #workflow-bar .ready-cta:disabled { animation: none; }
+  @keyframes ready-pulse {
+    0%,100% { box-shadow: 0 0 0 0 rgba(0,212,170,.6); }
+    50%     { box-shadow: 0 0 0 8px rgba(0,212,170,0); }
+  }
+  #workflow-status {
+    font-size: 11px; color: var(--text-muted); padding: 0 10px; white-space: nowrap;
+    border-left: 1px solid var(--border); border-right: 1px solid var(--border);
+    margin: 0 2px;
+  }
+  #workflow-status.ok { color: var(--ok); font-weight: 600; }
+  #workflow-status.warn { color: var(--warn); }
+
+  /* Residuals / sidebar */
+  #side {
+    width: 300px; background: var(--bg-sidebar); border-left: 1px solid var(--border);
+    display: flex; flex-direction: column; flex-shrink: 0; overflow: hidden;
+    transition: width .2s;
+  }
+  #side.collapsed { width: 0; border-left: none; }
+  .side-section {
+    padding: 12px; border-bottom: 1px solid var(--border);
+  }
+  .side-section h3 {
+    margin: 0 0 8px 0; font-size: 11px; color: var(--text-muted);
+    text-transform: uppercase; letter-spacing: .5px; font-weight: 600;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .stat { background: var(--bg-panel); padding: 6px 8px; border-radius: 4px; border: 1px solid var(--border); }
+  .stat .lbl { font-size: 9px; color: var(--text-dim); text-transform: uppercase; letter-spacing: .3px; }
+  .stat .val { font-size: 13px; font-weight: 600; color: var(--primary); font-family: 'SF Mono', Menlo, monospace; }
+  .stat .val.err { color: var(--danger); }
+  .stat .val.warn { color: var(--warn); }
+  .stat .val.ok { color: var(--ok); }
+
+  #gcp-table-wrap { flex: 1; overflow-y: auto; }
+  #gcp-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  #gcp-table thead { position: sticky; top: 0; background: var(--bg-sidebar); z-index: 2; }
+  #gcp-table th {
+    padding: 6px 8px; text-align: left; color: var(--text-muted); font-weight: 600;
+    text-transform: uppercase; font-size: 9px; letter-spacing: .3px;
+    border-bottom: 1px solid var(--border); cursor: pointer; user-select: none; white-space: nowrap;
+  }
+  #gcp-table th:hover { color: var(--primary); }
+  #gcp-table th.sorted::after { content: '▼'; margin-left: 4px; font-size: 8px; }
+  #gcp-table th.sorted.asc::after { content: '▲'; }
+  #gcp-table td {
+    padding: 6px 8px; font-family: 'SF Mono', Menlo, monospace;
+    border-bottom: 1px solid var(--bg-panel); white-space: nowrap;
+  }
+  #gcp-table tbody tr { cursor: pointer; }
+  #gcp-table tbody tr:hover { background: var(--bg-panel); }
+  #gcp-table tbody tr.selected { background: var(--primary-soft); }
+  #gcp-table tbody tr.disabled { opacity: 0.5; }
+  #gcp-table .err-cell.high { color: var(--warn); }
+  #gcp-table .err-cell.worst { color: var(--danger); font-weight: 700; }
+  .gcp-id { display: inline-block; width: 18px; height: 18px; border-radius: 50%; background: var(--danger);
+    color: white; font-size: 9px; text-align: center; line-height: 18px; font-weight: 700; margin-right: 4px; }
+  .gcp-check { accent-color: var(--primary); }
+
+  /* Toast */
+  #toast {
+    position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%);
+    background: var(--bg-panel); color: var(--text-main);
+    padding: 10px 18px; border-radius: 999px; font-size: 12px; font-weight: 500;
+    border: 1px solid var(--primary); opacity: 0; pointer-events: none;
+    transition: opacity .25s; z-index: 9999; box-shadow: 0 8px 24px rgba(0,0,0,.5);
+    max-width: 80vw;
+  }
+  #toast.err { border-color: var(--danger); }
+  #toast.warn { border-color: var(--warn); }
+
+  /* Map styling */
+  /* CRITICAL: isolation:isolate forces Leaflet into its own stacking context
+     so its internal panes (z-index 200-800) can't render above sibling
+     overlays like #workflow-bar, #map-ctrl-panel, and #link-helper. */
+  #map { width: 100%; height: 100%; background: #000; isolation: isolate; z-index: 0; }
+  .leaflet-container { font-family: inherit; }
+  .leaflet-bar a {
+    background-color: var(--bg-panel) !important;
+    color: var(--text-main) !important;
+    border-color: var(--border) !important;
+  }
+  .leaflet-bar a:hover { background-color: var(--border) !important; }
+  .leaflet-draw-toolbar a { color: var(--primary) !important; }
+  .leaflet-control-attribution { background: rgba(11,15,20,.7) !important; color: var(--text-dim) !important; }
+  .leaflet-control-attribution a { color: var(--text-muted) !important; }
+
+  /* Loading overlay */
+  #loader {
+    position: fixed; inset: 0; background: rgba(11,15,20,.75); backdrop-filter: blur(4px);
+    display: none; align-items: center; justify-content: center; z-index: 9998;
+    flex-direction: column; gap: 14px; color: var(--text-main);
+  }
+  #loader.active { display: flex; }
+  .spinner {
+    width: 42px; height: 42px; border: 3px solid var(--border);
+    border-top-color: var(--primary); border-radius: 50%;
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Dropdown */
+  .dropdown { position: relative; display: inline-block; }
+  .dropdown-menu {
+    position: absolute; right: 0; top: calc(100% + 4px); min-width: 220px;
+    background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.5); z-index: 100; padding: 4px; display: none;
+  }
+  .dropdown-menu.open { display: block; }
+  .dropdown-menu button {
+    display: flex; width: 100%; text-align: left; padding: 8px 10px; font-size: 12px;
+    background: transparent; border: none; border-radius: 4px; justify-content: flex-start; gap: 10px;
+  }
+  .dropdown-menu button:hover { background: var(--border); }
+  .dropdown-menu .sep { height: 1px; background: var(--border); margin: 4px 0; }
+  .dropdown-menu i { width: 16px; text-align: center; color: var(--text-muted); }
+
+  .kbd {
+    display: inline-block; padding: 1px 5px; font-size: 10px;
+    background: var(--bg-sidebar); border: 1px solid var(--border);
+    border-radius: 3px; font-family: 'SF Mono', monospace; color: var(--text-muted);
+    margin-left: auto;
+  }
+
+  .divider { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
+
+  /* Linking helper */
+  #link-helper {
+    position: absolute; top: 50px; left: 50%; transform: translateX(-50%);
+    background: var(--primary); color: #0b0f14; padding: 8px 18px; border-radius: 999px;
+    font-weight: 600; font-size: 12px; z-index: 1000; display: none;
+    box-shadow: 0 4px 20px rgba(0,212,170,.4);
+  }
+  #link-helper.show { display: block; }
+</style>
+</head>
+<body>
+
+<div id="app">
+  <header>
+    <div class="brand">
+      <div class="brand-icon"><i class="fas fa-layer-group"></i></div>
+      <div>GeoRef <small>v4 | Web Georeferencer</small></div>
+    </div>
+    <div class="toolbar">
+      <input type="file" id="file-in" hidden accept="image/*">
+      <button onclick="document.getElementById('file-in').click()" title="Upload image (or paste with Ctrl+V)">
+        <i class="fas fa-image"></i> Load Image
+      </button>
+      <div class="divider"></div>
+
+      <button id="btn-add-gcp" onclick="App.startAddGcp()" title="Add control point (A)">
+        <i class="fas fa-map-pin"></i> Add GCP
+      </button>
+      <button onclick="App.undoGcp()" title="Undo last GCP (Ctrl+Z)">
+        <i class="fas fa-undo"></i>
+      </button>
+
+      <div class="divider"></div>
+
+      <label style="font-size:11px; color:var(--text-muted);">Transform:</label>
+      <select id="transform-sel" onchange="App.setTransform(this.value)" title="Transformation model">
+        <option value="translation">Translation (1+ pt)</option>
+        <option value="helmert">Helmert / Similarity (2+ pt)</option>
+        <option value="affine" selected>Affine (3+ pt)</option>
+        <option value="projective">Projective / Homography (4+ pt)</option>
+      </select>
+
+      <label style="font-size:11px; color:var(--text-muted);">Basemap:</label>
+      <select id="basemap-sel-header" onchange="App.setBasemap(this.value)" title="Reference basemap layer">
+        <option value="carto_dark" selected>Carto Dark Matter</option>
+        <option value="carto_positron">Carto Positron</option>
+        <option value="carto_voyager">Carto Voyager</option>
+        <option value="opentopomap">OpenTopoMap</option>
+        <option value="google_sat">Google Satellite</option>
+        <option value="esri_imagery">Esri World Imagery</option>
+        <option value="google_hybrid">Google Hybrid</option>
+        <option value="esri_topo">Esri World Topographic</option>
+      </select>
+
+      <div class="divider"></div>
+
+      <div class="dropdown">
+        <button class="primary" onclick="App.toggleExportMenu(event)">
+          <i class="fas fa-download"></i> Export <i class="fas fa-caret-down"></i>
+        </button>
+        <div class="dropdown-menu" id="export-menu">
+          <button onclick="App.exportGeoTIFF()"><i class="fas fa-file-image"></i> GeoTIFF (.tif)</button>
+          <button onclick="App.exportWorldFile('png')"><i class="fas fa-file-archive"></i> PNG + World File (.zip)</button>
+          <button onclick="App.exportWorldFile('jpeg')"><i class="fas fa-file-archive"></i> JPEG + World File (.zip)</button>
+          <div class="sep"></div>
+          <button onclick="App.exportPoints()"><i class="fas fa-list"></i> GCPs (.points)</button>
+          <button onclick="App.importPoints()"><i class="fas fa-file-import"></i> Import GCPs (.points)</button>
+          <div class="sep"></div>
+          <button onclick="App.exportGeoJSON()"><i class="fas fa-draw-polygon"></i> Digitized (GeoJSON)</button>
+        </div>
+      </div>
+
+      <button onclick="App.toggleSide()" title="Toggle GCP panel">
+        <i class="fas fa-table"></i>
+      </button>
+    </div>
+  </header>
+
+  <div id="workspace">
+    <div id="img-pane">
+      <div class="pane-label">Source Image</div>
+      <div class="pane-coord" id="img-coord">—</div>
+      <div class="img-ctrls">
+        <button onclick="document.getElementById('file-in').click()" title="Load image (or paste Ctrl/Cmd+V)">
+          <i class="fas fa-folder-open"></i>
+        </button>
+        <button onclick="App.imgFit()" title="Fit image"><i class="fas fa-expand"></i></button>
+        <button onclick="App.imgZoom(1.25)" title="Zoom in"><i class="fas fa-search-plus"></i></button>
+        <button onclick="App.imgZoom(0.8)" title="Zoom out"><i class="fas fa-search-minus"></i></button>
+      </div>
+      <div id="img-stage">
+        <img id="source-img" alt="">
+        <div id="img-markers"></div>
+      </div>
+      <div id="img-empty">
+        <i class="fas fa-image"></i>
+        <h3>No image loaded</h3>
+        <p>Drag & drop, paste (<span class="kbd">Ctrl</span>+<span class="kbd">V</span>), or:</p>
+        <div class="btn-row">
+          <button class="primary" onclick="document.getElementById('file-in').click()">
+            <i class="fas fa-folder-open"></i> Load Image
+          </button>
+          <button onclick="App.importPointsOnly()" title="Load a saved .points file (image must be loaded first for resume)">
+            <i class="fas fa-file-import"></i> Resume from .points
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="splitter"></div>
+
+    <div id="map-pane">
+      <div class="pane-label">Reference Map</div>
+      <div class="pane-coord" id="map-coord">—</div>
+      <div id="link-helper">Click the matching location on the map</div>
+      <div id="map"></div>
+
+      <div class="panel" id="map-ctrl-panel">
+        <div>
+          <h4>Basemap</h4>
+          <select id="basemap-sel" onchange="App.setBasemap(this.value)">
+            <option value="carto_dark" selected>Carto Dark Matter</option>
+            <option value="carto_positron">Carto Positron</option>
+            <option value="carto_voyager">Carto Voyager</option>
+            <option value="opentopomap">OpenTopoMap</option>
+            <option value="google_sat">Google Satellite</option>
+            <option value="esri_imagery">Esri World Imagery</option>
+            <option value="google_hybrid">Google Hybrid</option>
+            <option value="esri_topo">Esri World Topographic</option>
+          </select>
+        </div>
+        <div style="border-top:1px solid var(--border); padding-top:10px; margin-top:10px;">
+          <h4>Overlay Opacity <span id="op-val" style="color:var(--primary); float:right;">70%</span></h4>
+          <input type="range" min="0" max="1" step="0.05" value="0.7" oninput="App.setOpacity(this.value)">
+        </div>
+        <div style="border-top:1px solid var(--border); padding-top:10px; margin-top:10px;">
+          <label style="display:flex; align-items:center; gap:6px; font-size:11px; cursor:pointer;">
+            <input type="checkbox" id="show-overlay" checked onchange="App.toggleOverlay(this.checked)" class="gcp-check">
+            Show warped overlay
+          </label>
+          <label style="display:flex; align-items:center; gap:6px; font-size:11px; cursor:pointer; margin-top:6px;">
+            <input type="checkbox" id="lock-view" onchange="App.setLockView(this.checked)" class="gcp-check">
+            Lock preview (don't re-render on pan/zoom)
+          </label>
+        </div>
+        <div style="border-top:1px solid var(--border); padding-top:10px; margin-top:10px; display:flex; gap:6px;">
+          <button onclick="App.fitToOverlay()" style="flex:1; font-size:11px;" title="Zoom map to the warped image extent">
+            <i class="fas fa-expand"></i> Fit to overlay
+          </button>
+          <button onclick="App.fitToGcps()" style="flex:1; font-size:11px;" title="Zoom map to the GCP bounding box">
+            <i class="fas fa-crosshairs"></i> Fit to GCPs
+          </button>
+        </div>
+      </div>
+
+      <div id="workflow-bar">
+        <button id="mode-gcp" class="active" onclick="App.setMode('gcp')" title="Reference mode — click image then map to add GCPs">
+          <i class="fas fa-map-pin"></i> 1. Reference
+        </button>
+        <span id="workflow-status" title="Fit status">Load an image to start</span>
+        <button id="btn-snap" onclick="App.snap()" disabled title="Commit the fit, render the overlay, and zoom the map to it">
+          <i class="fas fa-crosshairs"></i> <span id="btn-snap-label">Snap</span>
+        </button>
+        <button id="mode-digi" onclick="App.setMode('digi')" disabled title="Digitize features on the warped overlay">
+          <i class="fas fa-draw-polygon"></i> 2. Digitize
+        </button>
+      </div>
+    </div>
+
+    <aside id="side">
+      <div class="side-section">
+        <h3>Fit Statistics</h3>
+        <div class="stat-grid">
+          <div class="stat"><div class="lbl">GCPs</div><div class="val" id="stat-count">0</div></div>
+          <div class="stat"><div class="lbl">Active</div><div class="val" id="stat-active">0</div></div>
+          <div class="stat"><div class="lbl">RMS (m)</div><div class="val" id="stat-rms">—</div></div>
+          <div class="stat"><div class="lbl">Max (m)</div><div class="val" id="stat-max">—</div></div>
+        </div>
+        <div style="margin-top:8px; font-size:10px; color:var(--text-dim);" id="stat-transform">
+          Pick 1+ point to begin.
+        </div>
+      </div>
+      <div class="side-section" style="padding:0; flex:1; display:flex; flex-direction:column; overflow:hidden;">
+        <div style="padding:12px 12px 8px 12px;">
+          <h3>
+            <span>Control Points</span>
+            <button onclick="App.clearGcps()" class="danger" style="padding:2px 6px; font-size:10px;">
+              <i class="fas fa-trash"></i>
+            </button>
+          </h3>
+        </div>
+        <div id="gcp-table-wrap">
+          <table id="gcp-table">
+            <thead>
+              <tr>
+                <th style="width:22px;"></th>
+                <th>#</th>
+                <th>Pixel X</th>
+                <th>Pixel Y</th>
+                <th>Lat</th>
+                <th>Lng</th>
+                <th class="sorted">Err (m)</th>
+                <th style="width:22px;"></th>
+              </tr>
+            </thead>
+            <tbody id="gcp-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<div id="toast"><span></span></div>
+<div id="loader"><div class="spinner"></div><div id="loader-msg">Working…</div></div>
+
+<!-- Libraries -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<!-- geotiff.js (~250 KB) is lazy-loaded by ensureGeoTIFF() only when the user exports a GeoTIFF. -->
+
+<script>
+/* =========================================================================
+ * GeoRef v4 — single-file browser georeferencer
+ *
+ * Architecture:
+ *   - Projections: EPSG:3857 Web Mercator for all math (no lat/lng drift)
+ *   - Transforms:
+ *       Translation (1+ pts)        : x' = x + tx, y' = y + ty
+ *       Helmert / Similarity (2+)   : 4 DOF closed form via complex-number LS
+ *       Affine (3+)                 : 6 DOF least squares via normal equations
+ *       Projective / Homography (4+): 8 DOF via DLT + pseudoinverse
+ *   - Warp: output bbox in mercator → rendered to offscreen canvas
+ *     (affine uses ctx.setTransform; projective uses per-pixel inverse map).
+ *   - Overlay: L.imageOverlay with true lat/lng bounds → zero drift.
+ *   - Exports: GeoTIFF (geotiff.js), PNG/JPEG + world file + .prj (JSZip),
+ *              QGIS .points, GeoJSON of digitized features.
+ * ========================================================================= */
+
+// ---------- Projection helpers (EPSG:4326 <-> EPSG:3857) --------------------
+const R = 6378137; // WGS84 semi-major axis used by Web Mercator
+const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+function lngToMercX(lng) { return R * lng * D2R; }
+function latToMercY(lat) {
+  const l = Math.max(-85.05112878, Math.min(85.05112878, lat));
+  return R * Math.log(Math.tan(Math.PI/4 + l * D2R / 2));
+}
+function mercXToLng(x) { return (x / R) * R2D; }
+function mercYToLat(y) { return (2 * Math.atan(Math.exp(y / R)) - Math.PI/2) * R2D; }
+function ll2m(lat, lng) { return { x: lngToMercX(lng), y: latToMercY(lat) }; }
+function m2ll(x, y) { return { lat: mercYToLat(y), lng: mercXToLng(x) }; }
+
+// ---------- Linear algebra (small, self-contained) -------------------------
+function matMul(A, B) {
+  const r = A.length, c = B[0].length, k = B.length;
+  const out = Array.from({length: r}, () => new Float64Array(c));
+  for (let i = 0; i < r; i++) for (let j = 0; j < c; j++) {
+    let s = 0; for (let p = 0; p < k; p++) s += A[i][p] * B[p][j]; out[i][j] = s;
+  }
+  return out;
+}
+function matT(A) {
+  const r = A.length, c = A[0].length;
+  const out = Array.from({length: c}, () => new Float64Array(r));
+  for (let i = 0; i < r; i++) for (let j = 0; j < c; j++) out[j][i] = A[i][j];
+  return out;
+}
+// Gauss-Jordan inversion (small matrices, 3x3 or 8x8 max here)
+function matInv(A) {
+  const n = A.length;
+  const M = Array.from({length: n}, (_, i) => {
+    const row = new Float64Array(2 * n);
+    for (let j = 0; j < n; j++) row[j] = A[i][j];
+    row[n + i] = 1;
+    return row;
+  });
+  for (let i = 0; i < n; i++) {
+    let pivot = i;
+    for (let k = i + 1; k < n; k++) if (Math.abs(M[k][i]) > Math.abs(M[pivot][i])) pivot = k;
+    if (Math.abs(M[pivot][i]) < 1e-12) throw new Error('singular');
+    if (pivot !== i) { const t = M[i]; M[i] = M[pivot]; M[pivot] = t; }
+    const piv = M[i][i];
+    for (let j = 0; j < 2*n; j++) M[i][j] /= piv;
+    for (let k = 0; k < n; k++) if (k !== i) {
+      const f = M[k][i];
+      for (let j = 0; j < 2*n; j++) M[k][j] -= f * M[i][j];
+    }
+  }
+  return M.map(r => Array.from(r.slice(n)));
+}
+// Solve A x = b via normal equations: x = (AᵀA)⁻¹ Aᵀ b
+function lstsq(A, b) {
+  const At = matT(A);
+  const AtA = matMul(At, A);
+  const Atb = matMul(At, b.map(v => [v]));
+  const inv = matInv(AtA);
+  return matMul(inv, Atb).map(r => r[0]);
+}
+
+// ---------- Transform models ------------------------------------------------
+// Each transform has:
+//   .minPts          minimum GCPs required
+//   .name            display name
+//   .fit(pts)        -> fitted model with .forward(x,y), .inverse(X,Y), .matrix3x3
+//
+// All transforms map image pixel (x,y) -> mercator meters (X,Y).
+// Forward is used to render; inverse is used to warp per-pixel.
+
+const Transforms = {
+  translation: {
+    name: 'Translation', minPts: 1, dof: 2,
+    fit(pts) {
+      let sx = 0, sy = 0;
+      pts.forEach(p => { sx += (p.mx - p.px); sy += (p.my - p.py); });
+      const tx = sx / pts.length, ty = sy / pts.length;
+      return {
+        kind: 'translation',
+        forward: (x,y) => [x + tx, y + ty],
+        inverse: (X,Y) => [X - tx, Y - ty],
+        matrix3x3: [[1,0,tx],[0,1,ty],[0,0,1]],
+        affine6: [1, 0, tx, 0, 1, ty],
+      };
+    }
+  },
+
+  helmert: {
+    name: 'Helmert (Similarity)', minPts: 2, dof: 4,
+    // Two candidate forms:
+    //   Direct:    [[a,-b],[b,a]]  det > 0 (rotation + uniform scale)
+    //   Reflected: [[a, b],[b,-a]] det < 0 (reflection + rotation + scale)
+    // Closed-form Procrustes in ℂ gives the direct form. To handle mirror-
+    // flipped scans we also fit the reflected form and pick the lower-RMS
+    // result — this was a silent failure mode in v1 (large residuals with
+    // no indication that the model family was the problem).
+    fit(pts) {
+      const n = pts.length;
+      let zr = 0, zi = 0, wr = 0, wi = 0;
+      pts.forEach(p => { zr += p.px; zi += p.py; wr += p.mx; wi += p.my; });
+      zr/=n; zi/=n; wr/=n; wi/=n;
+      let numR = 0, numI = 0, den = 0;
+      pts.forEach(p => {
+        const dzr = p.px - zr, dzi = p.py - zi;
+        const dwr = p.mx - wr, dwi = p.my - wi;
+        numR += dwr * dzr + dwi * dzi;
+        numI += dwi * dzr - dwr * dzi;
+        den  += dzr * dzr + dzi * dzi;
+      });
+      if (den < 1e-12) throw new Error('degenerate GCP config (coincident points)');
+
+      const buildDirect = () => {
+        const a = numR / den, b = numI / den;
+        const tx = wr - (a * zr - b * zi);
+        const ty = wi - (b * zr + a * zi);
+        const denI = a*a + b*b;
+        const ai =  a / denI, bi = -b / denI;
+        return {
+          kind: 'helmert', reflected: false,
+          params: { a, b, tx, ty, scale: Math.hypot(a,b), rotDeg: Math.atan2(b,a) * R2D },
+          forward: (x,y) => [a*x - b*y + tx, b*x + a*y + ty],
+          inverse: (X,Y) => { const Xp = X - tx, Yp = Y - ty; return [ai*Xp - bi*Yp, bi*Xp + ai*Yp]; },
+          matrix3x3: [[a,-b,tx],[b,a,ty],[0,0,1]],
+          affine6: [a, -b, tx, b, a, ty],
+        };
+      };
+      const buildReflected = () => {
+        // Reflected similarity: flip py before fit, then bake the flip into
+        // the final matrix. With p' = (px, -py), the direct fit gives
+        //   X = a·px + b·py + tx,  Y = b·px - a·py + ty
+        // i.e. affine6 = [a, b, tx, b, -a, ty].
+        let numRr = 0, numIr = 0, denr = 0;
+        pts.forEach(p => {
+          const dzr = p.px - zr, dzi = -p.py - (-zi); // flipped y
+          const dwr = p.mx - wr, dwi = p.my - wi;
+          numRr += dwr * dzr + dwi * dzi;
+          numIr += dwi * dzr - dwr * dzi;
+          denr  += dzr * dzr + dzi * dzi;
+        });
+        const a = numRr / denr, b = numIr / denr;
+        const tx = wr - (a * zr - b * (-zi));
+        const ty = wi - (b * zr + a * (-zi));
+        const A = a, B = b, C = b, D = -a;
+        const det = A*D - B*C; // = -(a²+b²) < 0
+        const ia = D/det, ib = -B/det, ic = -C/det, id = A/det;
+        const itx = -(ia*tx + ib*ty), ity = -(ic*tx + id*ty);
+        return {
+          kind: 'helmert', reflected: true,
+          params: { a, b, tx, ty, scale: Math.hypot(a,b), rotDeg: Math.atan2(b,a) * R2D },
+          forward: (x,y) => [A*x + B*y + tx, C*x + D*y + ty],
+          inverse: (X,Y) => [ia*X + ib*Y + itx, ic*X + id*Y + ity],
+          matrix3x3: [[A,B,tx],[C,D,ty],[0,0,1]],
+          affine6: [A, B, tx, C, D, ty],
+        };
+      };
+
+      const direct = buildDirect();
+      const rmsOf = (m) => {
+        let s = 0; pts.forEach(p => {
+          const [X,Y] = m.forward(p.px,p.py);
+          s += (X-p.mx)*(X-p.mx) + (Y-p.my)*(Y-p.my);
+        });
+        return Math.sqrt(s / pts.length);
+      };
+      const rDirect = rmsOf(direct);
+      let reflected = null, rRef = Infinity;
+      try { reflected = buildReflected(); rRef = rmsOf(reflected); } catch (_) {}
+      // Only prefer reflected if it's materially better (avoid flipping on noise).
+      return (rRef < rDirect * 0.5) ? reflected : direct;
+    }
+  },
+
+  affine: {
+    name: 'Affine', minPts: 3, dof: 6,
+    // X = a*x + b*y + tx,  Y = c*x + d*y + ty
+    fit(pts) {
+      const A = pts.map(p => [p.px, p.py, 1]);
+      const bx = pts.map(p => p.mx);
+      const by = pts.map(p => p.my);
+      const [a,b,tx] = lstsq(A, bx);
+      const [c,d,ty] = lstsq(A, by);
+      const det = a*d - b*c;
+      // Detect near-collinear GCPs using a scale-aware threshold.
+      // |det| has units of (m/px)². Compare against a small fraction of
+      // (scale)² where scale = geometric mean of |a*d|, |b*c| magnitudes.
+      // This catches near-collinear configs that produce tiny-but-finite det.
+      const scaleSq = Math.max(Math.abs(a*d), Math.abs(b*c), 1e-30);
+      if (Math.abs(det) < 1e-6 * scaleSq)
+        throw new Error('degenerate GCP config (near-collinear points)');
+      const ia =  d/det, ib = -b/det, ic = -c/det, id =  a/det;
+      const itx = -(ia * tx + ib * ty);
+      const ity = -(ic * tx + id * ty);
+      return {
+        kind: 'affine',
+        params: { a, b, c, d, tx, ty, det },
+        forward: (x,y) => [a*x + b*y + tx, c*x + d*y + ty],
+        inverse: (X,Y) => [ia*X + ib*Y + itx, ic*X + id*Y + ity],
+        matrix3x3: [[a,b,tx],[c,d,ty],[0,0,1]],
+        affine6: [a, b, tx, c, d, ty],
+      };
+    }
+  },
+
+  projective: {
+    name: 'Projective (Homography)', minPts: 4, dof: 8,
+    // Hartley-normalized DLT (Multiple View Geometry §4.4.4):
+    //   1) Translate each point set to zero mean, isotropically scale so
+    //      mean distance from origin is sqrt(2).
+    //   2) Solve DLT on normalized coordinates.
+    //   3) Denormalize: H = T_dst⁻¹ · Ĥ · T_src.
+    // Without this, DLT is badly conditioned when pixel coords are O(10³)
+    // and Mercator meters are O(10⁶) — exactly our case.
+    fit(pts) {
+      const norm = (coords) => {
+        const n = coords.length;
+        let mx = 0, my = 0;
+        for (const [x,y] of coords) { mx += x; my += y; }
+        mx /= n; my /= n;
+        let d = 0;
+        for (const [x,y] of coords) d += Math.hypot(x - mx, y - my);
+        d /= n;
+        const s = d > 1e-12 ? Math.SQRT2 / d : 1;
+        // T = [[s, 0, -s*mx], [0, s, -s*my], [0, 0, 1]]
+        const T = [[s, 0, -s*mx], [0, s, -s*my], [0, 0, 1]];
+        const out = coords.map(([x,y]) => [s*(x - mx), s*(y - my)]);
+        return { T, out };
+      };
+      const src = pts.map(p => [p.px, p.py]);
+      const dst = pts.map(p => [p.mx, p.my]);
+      const { T: Ts, out: sn } = norm(src);
+      const { T: Td, out: dn } = norm(dst);
+      const A = [], b = [];
+      for (let i = 0; i < pts.length; i++) {
+        const [x, y] = sn[i], [u, v] = dn[i];
+        A.push([x, y, 1, 0, 0, 0, -u*x, -u*y]); b.push(u);
+        A.push([0, 0, 0, x, y, 1, -v*x, -v*y]); b.push(v);
+      }
+      const h = lstsq(A, b);
+      const Hn = [[h[0],h[1],h[2]],[h[3],h[4],h[5]],[h[6],h[7],1]];
+      // H = T_dst⁻¹ · Hn · T_src
+      const Tdi = matInv(Td);
+      const H = matMul(matMul(Tdi, Hn), Ts).map(r => Array.from(r));
+      // Normalize so H[2][2] = 1 for numerical consistency
+      const k = H[2][2];
+      if (Math.abs(k) > 1e-12) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) H[i][j] /= k;
+      const Hi = matInv(H);
+      const forward = (x,y) => {
+        const w = H[2][0]*x + H[2][1]*y + H[2][2];
+        return [(H[0][0]*x + H[0][1]*y + H[0][2]) / w,
+                (H[1][0]*x + H[1][1]*y + H[1][2]) / w];
+      };
+      const inverse = (X,Y) => {
+        const w = Hi[2][0]*X + Hi[2][1]*Y + Hi[2][2];
+        return [(Hi[0][0]*X + Hi[0][1]*Y + Hi[0][2]) / w,
+                (Hi[1][0]*X + Hi[1][1]*Y + Hi[1][2]) / w];
+      };
+      return { kind: 'projective', forward, inverse, matrix3x3: H };
+    }
+  },
+};
+
+// ---------- Residuals -------------------------------------------------------
+function computeResiduals(model, gcps) {
+  return gcps.map(p => {
+    const [X, Y] = model.forward(p.px, p.py);
+    const dx = X - p.mx, dy = Y - p.my;
+    return { dx, dy, err: Math.hypot(dx, dy) };
+  });
+}
+function rms(errs) {
+  if (!errs.length) return NaN;
+  let s = 0; errs.forEach(e => s += e * e);
+  return Math.sqrt(s / errs.length);
+}
+
+// ---------- Main App --------------------------------------------------------
+const App = {
+  state: {
+    mode: 'gcp',           // 'gcp' | 'digi'
+    step: 'idle',          // 'idle' | 'pick-img' | 'pick-map'
+    transform: 'affine',
+    gcps: [],              // {id, enabled, px, py, lat, lng, mx, my, residual, imgEl, mapMarker}
+    tempPx: null,          // {px, py} while waiting for map click
+    img: { w: 0, h: 0, url: null, loaded: false, el: null },
+    view: { sx: 1, tx: 0, ty: 0, dragging: false, lastX: 0, lastY: 0, startMX: 0, startMY: 0 },
+    sort: { col: 'err', asc: false },
+    selected: null,        // selected GCP id
+    showOverlay: true,
+    lockView: false,
+    nextId: 1,
+    model: null,           // cached fitted model
+    mapBasemapKey: 'carto_dark',
+    opacity: 0.7,
+    overlay: null,         // L.imageOverlay
+    overlayCanvas: null,   // raw canvas (for export)
+    overlayBounds: null,   // {minX,maxX,minY,maxY} in mercator
+    overlayPx: { w: 0, h: 0 },
+  },
+
+  dom: {},
+  map: null, basemaps: {}, drawnItems: null, gcpLayer: null,
+
+  init() {
+    this.dom.imgPane = document.getElementById('img-pane');
+    this.dom.imgStage = document.getElementById('img-stage');
+    this.dom.img = document.getElementById('source-img');
+    this.dom.imgMarkers = document.getElementById('img-markers');
+    this.dom.imgEmpty = document.getElementById('img-empty');
+    this.dom.mapPane = document.getElementById('map-pane');
+    this.dom.mapCoord = document.getElementById('map-coord');
+    this.dom.imgCoord = document.getElementById('img-coord');
+    this.dom.linkHelper = document.getElementById('link-helper');
+    this.dom.tbody = document.getElementById('gcp-tbody');
+    this.dom.toast = document.getElementById('toast');
+    this.dom.loader = document.getElementById('loader');
+
+    this.initMap();
+    this.initImage();
+    this.initSplitter();
+    this.initKeys();
+    this.initDropdown();
+    this.initTableSort();
+
+    document.getElementById('file-in').addEventListener('change', e => {
+      if (e.target.files[0]) this.loadFile(e.target.files[0]);
+    });
+    document.addEventListener('paste', e => {
+      const items = (e.clipboardData || window.clipboardData).items;
+      for (const it of items) if (it.type.indexOf('image') === 0) this.loadFile(it.getAsFile());
+    });
+    // Drag and drop
+    ['dragenter','dragover'].forEach(ev => window.addEventListener(ev, e => {
+      e.preventDefault(); e.stopPropagation();
+    }));
+    window.addEventListener('drop', e => {
+      e.preventDefault(); e.stopPropagation();
+      if (e.dataTransfer.files[0]) this.loadFile(e.dataTransfer.files[0]);
+    });
+
+    // Auto-save periodically (debounced)
+    this.saveTimer = null;
+    this.restoreFromStorage();
+    this.updateWorkflowStatus();
+  },
+
+  initMap() {
+    this.map = L.map('map', {
+      zoomControl: false,
+      preferCanvas: true,
+      worldCopyJump: true,
+    }).setView([20, 0], 2);
+    L.control.zoom({ position: 'bottomright' }).addTo(this.map);
+
+    this.map.createPane('warpPane');
+    this.map.getPane('warpPane').style.zIndex = 450;
+
+    this.basemaps = {
+      esri_imagery: L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        { attribution: 'Esri World Imagery', maxZoom: 19 }),
+      esri_topo: L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+        { attribution: 'Esri World Topo', maxZoom: 19 }),
+      google_sat: L.tileLayer('https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
+        { subdomains: '0123', attribution: '© Google', maxZoom: 21 }),
+      google_hybrid: L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+        { subdomains: '0123', attribution: '© Google', maxZoom: 21 }),
+      carto_dark: L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+        { attribution: '© CARTO · © OpenStreetMap contributors', maxZoom: 20, subdomains: 'abcd' }),
+      carto_positron: L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+        { attribution: '© CARTO · © OpenStreetMap contributors', maxZoom: 20, subdomains: 'abcd' }),
+      carto_voyager: L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+        { attribution: '© CARTO · © OpenStreetMap contributors', maxZoom: 20, subdomains: 'abcd' }),
+      opentopomap: L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+        { attribution: '© OpenTopoMap (CC-BY-SA) · © OpenStreetMap contributors', maxZoom: 17, subdomains: 'abc' }),
+    };
+    this.basemaps.carto_dark.addTo(this.map);
+    this.state.mapBasemapKey = 'carto_dark';
+
+    // Draw tools on the warped map.
+    this.drawnItems = L.featureGroup().addTo(this.map);
+    const drawControl = new L.Control.Draw({
+      position: 'bottomleft',
+      draw: {
+        polyline: { shapeOptions: { color: '#00d4aa', weight: 3 } },
+        polygon:  { allowIntersection: false, showArea: true, shapeOptions: { color: '#00d4aa' } },
+        rectangle:{ shapeOptions: { color: '#00d4aa' } },
+        marker:   true,
+        circle:   false,
+        circlemarker: false,
+      },
+      edit: { featureGroup: this.drawnItems, remove: true },
+    });
+    this.map.addControl(drawControl);
+    this.map.on(L.Draw.Event.CREATED, e => this.drawnItems.addLayer(e.layer));
+
+    this.gcpLayer = L.featureGroup().addTo(this.map);
+    this.residualLayer = L.featureGroup().addTo(this.map);
+
+    this.map.on('mousemove', e => {
+      this.dom.mapCoord.textContent =
+        `${e.latlng.lat.toFixed(6)}, ${e.latlng.lng.toFixed(6)}`;
+    });
+    this.map.on('click', e => this.onMapClick(e));
+    this.map.on('moveend zoomend', () => {
+      if (!this.state.lockView && this.state.gcps.filter(g => g.enabled).length >= this.minPts()) {
+        // only re-render if the overlay bounds would change meaningfully — actually
+        // since we rasterized to a fixed bbox, no need to re-render on pan/zoom.
+      }
+    });
+
+    // Hide draw toolbar until digitize mode
+    this.setMode('gcp');
+  },
+
+  initImage() {
+    const pane = this.dom.imgPane;
+    const stage = this.dom.imgStage;
+
+    // Zoom with wheel
+    pane.addEventListener('wheel', e => {
+      if (!this.state.img.loaded) return;
+      e.preventDefault();
+      const r = pane.getBoundingClientRect();
+      const mx = e.clientX - r.left, my = e.clientY - r.top;
+      const k = e.deltaY > 0 ? 0.85 : 1.18;
+      const v = this.state.view;
+      v.tx = mx - (mx - v.tx) * k;
+      v.ty = my - (my - v.ty) * k;
+      v.sx *= k;
+      this.applyStageTransform();
+    }, { passive: false });
+
+    // Pan with drag (and click detection for GCP picking)
+    let downX = 0, downY = 0, movedEnough = false;
+    pane.addEventListener('mousedown', e => {
+      if (!this.state.img.loaded) return;
+      if (e.button !== 0) return;
+      // If clicking an image marker, let its handler run
+      if (e.target.classList && e.target.classList.contains('gcp-img-marker')) return;
+      const v = this.state.view;
+      v.dragging = true; movedEnough = false;
+      downX = e.clientX; downY = e.clientY;
+      v.lastX = e.clientX; v.lastY = e.clientY;
+      pane.style.cursor = 'grabbing';
+    });
+    window.addEventListener('mousemove', e => {
+      const v = this.state.view;
+      if (v.dragging) {
+        const dx = e.clientX - v.lastX, dy = e.clientY - v.lastY;
+        if (Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY) > 3) movedEnough = true;
+        v.tx += dx; v.ty += dy;
+        v.lastX = e.clientX; v.lastY = e.clientY;
+        this.applyStageTransform();
+      }
+    });
+    // Only update the image pixel readout while the cursor is actually over
+    // the image pane — avoids a global mousemove work on every pixel.
+    pane.addEventListener('mousemove', e => {
+      if (!this.state.img.loaded) return;
+      const imgPt = this.clientToImg(e.clientX, e.clientY);
+      if (imgPt) this.dom.imgCoord.textContent =
+        `px: ${imgPt.x.toFixed(1)}, ${imgPt.y.toFixed(1)}`;
+    });
+    pane.addEventListener('mouseleave', () => { this.dom.imgCoord.textContent = '—'; });
+    window.addEventListener('mouseup', e => {
+      const v = this.state.view;
+      if (!v.dragging) return;
+      v.dragging = false;
+      pane.style.cursor = '';
+      if (!movedEnough) {
+        // Treat as click on image
+        const imgPt = this.clientToImg(e.clientX, e.clientY);
+        if (imgPt) this.onImgClick(imgPt.x, imgPt.y);
+      }
+    });
+  },
+
+  initSplitter() {
+    const sp = document.getElementById('splitter');
+    const ws = document.getElementById('workspace');
+    const ip = this.dom.imgPane;
+    let dragging = false;
+    sp.addEventListener('mousedown', () => { dragging = true; document.body.style.cursor = 'col-resize'; });
+    window.addEventListener('mousemove', e => {
+      if (!dragging) return;
+      const rect = ws.getBoundingClientRect();
+      const px = Math.max(200, Math.min(rect.width - 400, e.clientX - rect.left));
+      ip.style.flex = 'none';
+      ip.style.width = px + 'px';
+      this.map.invalidateSize();
+    });
+    window.addEventListener('mouseup', () => {
+      if (dragging) { dragging = false; document.body.style.cursor = ''; }
+    });
+  },
+
+  initKeys() {
+    window.addEventListener('keydown', e => {
+      const tag = e.target.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); this.undoGcp(); return; }
+      if (e.key === 'Escape') { this.resetStep(); return; }
+      if (e.key === 'a' || e.key === 'A') { this.startAddGcp(); return; }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (this.state.selected != null) { this.removeGcp(this.state.selected); return; }
+      }
+    });
+  },
+
+  initDropdown() {
+    document.addEventListener('click', e => {
+      const menu = document.getElementById('export-menu');
+      if (!menu.contains(e.target) && !e.target.closest('.dropdown')) menu.classList.remove('open');
+    });
+  },
+
+  initTableSort() {
+    const ths = document.querySelectorAll('#gcp-table th');
+    const cols = [null, 'id', 'px', 'py', 'lat', 'lng', 'err', null];
+    ths.forEach((th, i) => {
+      if (!cols[i]) return;
+      th.addEventListener('click', () => {
+        if (this.state.sort.col === cols[i]) this.state.sort.asc = !this.state.sort.asc;
+        else { this.state.sort.col = cols[i]; this.state.sort.asc = true; }
+        this.renderTable();
+      });
+    });
+  },
+
+  // ------- Image loading ---------------------------------------------------
+  loadFile(file) {
+    const r = new FileReader();
+    r.onload = e => this.loadSrc(e.target.result);
+    r.readAsDataURL(file);
+  },
+  loadSrc(src) {
+    this.dom.img.onload = () => {
+      this.state.img.w = this.dom.img.naturalWidth;
+      this.state.img.h = this.dom.img.naturalHeight;
+      this.state.img.url = src;
+      this.state.img.loaded = true;
+      this.state.img.el = this.dom.img;
+      this.dom.imgEmpty.style.display = 'none';
+      this.clearGcps(true);
+      this.imgFit();
+      this._hasSnapped = false;
+      this._overlayWarn = null;
+      this.updateWorkflowStatus();
+      this.toast('Image loaded — add control points to georeference');
+    };
+    this.dom.img.src = src;
+  },
+
+  // ------- Image-pane transform -------------------------------------------
+  applyStageTransform() {
+    const v = this.state.view;
+    this.dom.imgStage.style.transform = `translate(${v.tx}px, ${v.ty}px) scale(${v.sx})`;
+    // Single CSS variable drives all marker counter-scale -> no per-marker writes.
+    this.dom.imgMarkers.style.setProperty('--gcp-scale', (1 / v.sx).toFixed(4));
+  },
+  imgFit() {
+    if (!this.state.img.loaded) return;
+    const pane = this.dom.imgPane.getBoundingClientRect();
+    const s = Math.min(pane.width / this.state.img.w, pane.height / this.state.img.h) * 0.9;
+    this.state.view.sx = s;
+    this.state.view.tx = (pane.width - this.state.img.w * s) / 2;
+    this.state.view.ty = (pane.height - this.state.img.h * s) / 2;
+    this.applyStageTransform();
+  },
+  imgZoom(factor) {
+    if (!this.state.img.loaded) return;
+    const pane = this.dom.imgPane.getBoundingClientRect();
+    const mx = pane.width / 2, my = pane.height / 2;
+    const v = this.state.view;
+    v.tx = mx - (mx - v.tx) * factor;
+    v.ty = my - (my - v.ty) * factor;
+    v.sx *= factor;
+    this.applyStageTransform();
+  },
+  clientToImg(cx, cy) {
+    if (!this.state.img.loaded) return null;
+    const r = this.dom.imgPane.getBoundingClientRect();
+    const v = this.state.view;
+    const x = (cx - r.left - v.tx) / v.sx;
+    const y = (cy - r.top  - v.ty) / v.sx;
+    // Only return if inside image bounds (tolerant by 1 pixel)
+    if (x < -1 || y < -1 || x > this.state.img.w + 1 || y > this.state.img.h + 1) return null;
+    return { x, y };
+  },
+  // ------- GCP workflow ----------------------------------------------------
+  minPts() { return Transforms[this.state.transform].minPts; },
+
+  setTransform(key) {
+    this.state.transform = key;
+    this.recompute();
+    this.toast(`Transform: ${Transforms[key].name}`);
+  },
+
+  setMode(m) {
+    this.state.mode = m;
+    document.getElementById('mode-gcp').classList.toggle('active', m === 'gcp');
+    document.getElementById('mode-digi').classList.toggle('active', m === 'digi');
+    // Hide Leaflet.draw toolbar in GCP mode
+    const drawTB = document.querySelector('.leaflet-draw');
+    if (drawTB) drawTB.style.display = m === 'digi' ? '' : 'none';
+    this.resetStep();
+  },
+
+  startAddGcp() {
+    if (!this.state.img.loaded) { this.toast('Load an image first', 'warn'); return; }
+    this.state.step = 'pick-img';
+    document.getElementById('btn-add-gcp').classList.add('active');
+    this.dom.imgPane.style.cursor = 'crosshair';
+    this.toast('Click a feature on the image');
+  },
+  resetStep() {
+    this.state.step = 'idle';
+    this.state.tempPx = null;
+    document.getElementById('btn-add-gcp').classList.remove('active');
+    this.dom.imgPane.style.cursor = '';
+    this.map.getContainer().style.cursor = '';
+    this.dom.linkHelper.classList.remove('show');
+  },
+
+  onImgClick(px, py) {
+    if (this.state.step !== 'pick-img') return;
+    if (px < 0 || py < 0 || px > this.state.img.w || py > this.state.img.h) return;
+    this.state.tempPx = { px, py };
+    this.state.step = 'pick-map';
+    this.map.getContainer().style.cursor = 'crosshair';
+    this.dom.linkHelper.classList.add('show');
+  },
+
+  onMapClick(e) {
+    if (this.state.mode !== 'gcp') return;
+    if (this.state.step !== 'pick-map' || !this.state.tempPx) return;
+    // normalize longitude to [-180,180)
+    let lng = ((e.latlng.lng + 180) % 360 + 360) % 360 - 180;
+    const lat = e.latlng.lat;
+    this.addGcp(this.state.tempPx.px, this.state.tempPx.py, lat, lng);
+    this.resetStep();
+  },
+
+  addGcp(px, py, lat, lng, opts = {}) {
+    const merc = ll2m(lat, lng);
+    const gcp = {
+      id: opts.id != null ? opts.id : this.state.nextId++,
+      enabled: opts.enabled !== false,
+      px, py, lat, lng,
+      mx: merc.x, my: merc.y,
+      residual: null,
+    };
+    if (opts.id != null) this.state.nextId = Math.max(this.state.nextId, gcp.id + 1);
+
+    // Image marker (inside #img-stage → scales with image automatically).
+    // Counter-scaling is driven by the --gcp-scale CSS variable (see CSS),
+    // so we don't touch per-marker style on every pan/zoom.
+    const el = document.createElement('div');
+    el.className = 'gcp-img-marker';
+    el.textContent = gcp.id;
+    el.style.left = px + 'px';
+    el.style.top = py + 'px';
+    el.addEventListener('mousedown', ev => this.beginImgMarkerDrag(ev, gcp, el));
+    this.dom.imgMarkers.appendChild(el);
+    gcp.imgEl = el;
+
+    // Map marker
+    const icon = L.divIcon({
+      className: '', html: `<div class="gcp-map-icon">${gcp.id}</div>`,
+      iconSize: [22,22], iconAnchor: [11,11],
+    });
+    const mk = L.marker([lat, lng], { draggable: true, icon, pane: 'markerPane' }).addTo(this.gcpLayer);
+    mk.on('drag', () => {
+      const ll = mk.getLatLng();
+      gcp.lat = ll.lat; gcp.lng = ll.lng;
+      const mm = ll2m(ll.lat, ll.lng);
+      gcp.mx = mm.x; gcp.my = mm.y;
+      this.recompute();
+    });
+    mk.on('click', () => this.selectGcp(gcp.id));
+    gcp.mapMarker = mk;
+
+    this.state.gcps.push(gcp);
+    this.recompute();
+    this.save();
+  },
+
+  beginImgMarkerDrag(ev, gcp, el) {
+    ev.preventDefault(); ev.stopPropagation();
+    if (ev.shiftKey || ev.button === 2) { this.removeGcp(gcp.id); return; }
+    this.selectGcp(gcp.id);
+    const startX = ev.clientX, startY = ev.clientY;
+    const startPx = gcp.px, startPy = gcp.py;
+    const v = this.state.view;
+    const move = (me) => {
+      const dx = (me.clientX - startX) / v.sx;
+      const dy = (me.clientY - startY) / v.sx;
+      gcp.px = startPx + dx; gcp.py = startPy + dy;
+      el.style.left = gcp.px + 'px';
+      el.style.top = gcp.py + 'px';
+      this.recompute();
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      this.save();
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  },
+
+  selectGcp(id) {
+    this.state.selected = id;
+    this.state.gcps.forEach(g => {
+      if (g.imgEl) g.imgEl.classList.toggle('selected', g.id === id);
+      const ic = g.mapMarker && g.mapMarker.getElement() && g.mapMarker.getElement().querySelector('.gcp-map-icon');
+      if (ic) ic.classList.toggle('selected', g.id === id);
+    });
+    this.renderTable();
+  },
+
+  removeGcp(id) {
+    const idx = this.state.gcps.findIndex(g => g.id === id);
+    if (idx < 0) return;
+    const g = this.state.gcps[idx];
+    if (g.imgEl) g.imgEl.remove();
+    if (g.mapMarker) this.gcpLayer.removeLayer(g.mapMarker);
+    this.state.gcps.splice(idx, 1);
+    if (this.state.selected === id) this.state.selected = null;
+    this.recompute();
+    this.save();
+  },
+
+  undoGcp() {
+    if (this.state.step === 'pick-map') { this.resetStep(); return; }
+    if (!this.state.gcps.length) return;
+    const last = this.state.gcps[this.state.gcps.length - 1];
+    this.removeGcp(last.id);
+    this.toast('Removed last point');
+  },
+
+  clearGcps(skipSave) {
+    while (this.state.gcps.length) {
+      const g = this.state.gcps.pop();
+      if (g.imgEl) g.imgEl.remove();
+      if (g.mapMarker) this.gcpLayer.removeLayer(g.mapMarker);
+    }
+    this.state.selected = null;
+    this.state.model = null;
+    this.clearOverlay();
+    if (this.residualLayer) this.residualLayer.clearLayers();
+    this.renderTable();
+    this.updateStats();
+    this.updateWorkflowStatus();
+    if (!skipSave) this.save();
+  },
+
+  toggleGcpEnabled(id) {
+    const g = this.state.gcps.find(g => g.id === id);
+    if (!g) return;
+    g.enabled = !g.enabled;
+    this.recompute();
+    this.save();
+  },
+
+  // ------- Fitting + rendering --------------------------------------------
+  // The fit itself is cheap (≤ 4×4 or 8×8 solve). The expensive parts are:
+  //   - canvas warp + toBlob (renderOverlay)
+  //   - full table DOM rebuild (renderTable)
+  // During a drag we fire compute on every mousemove; we coalesce the
+  // expensive work into a single requestAnimationFrame tick.
+  recompute() {
+    const active = this.state.gcps.filter(g => g.enabled);
+    const T = Transforms[this.state.transform];
+    if (active.length < T.minPts) {
+      this.state.model = null;
+      this.state.gcps.forEach(g => g.residual = null);
+      // `vectors: true` ensures the red residual polylines are cleared when
+      // we drop below the minimum — without it they persist on the map.
+      this.scheduleRender({ overlay: true, table: true, vectors: true });
+      this.updateStats();
+      this.updateWorkflowStatus();
+      return;
+    }
+    let model;
+    try { model = T.fit(active); }
+    catch (err) {
+      this.state.model = null;
+      this.state.gcps.forEach(g => g.residual = null);
+      this.scheduleRender({ overlay: true, table: true, vectors: true });
+      this.updateStats();
+      this.updateWorkflowStatus();
+      this.toast('Fit failed: ' + err.message, 'err');
+      return;
+    }
+    this.state.model = model;
+    const res = computeResiduals(model, active);
+    active.forEach((g, i) => g.residual = res[i]);
+    this.state.gcps.filter(g => !g.enabled).forEach(g => g.residual = null);
+    this.updateStats();
+    this.scheduleRender({ overlay: true, table: true, vectors: true });
+    this.updateWorkflowStatus();
+  },
+
+  updateWorkflowStatus() {
+    const statusEl = document.getElementById('workflow-status');
+    const snapBtn = document.getElementById('btn-snap');
+    const snapLbl = document.getElementById('btn-snap-label');
+    const digiBtn = document.getElementById('mode-digi');
+    if (!statusEl || !snapBtn) return;
+
+    const T = Transforms[this.state.transform];
+    const active = this.state.gcps.filter(g => g.enabled).length;
+
+    if (!this.state.img.loaded) {
+      statusEl.textContent = 'Load an image to start';
+      statusEl.className = '';
+      snapBtn.disabled = true; snapBtn.classList.remove('ready-cta');
+      snapLbl.textContent = 'Snap';
+      digiBtn.disabled = true;
+      return;
+    }
+    if (active < T.minPts) {
+      const need = T.minPts - active;
+      statusEl.textContent = `${need} more GCP${need===1?'':'s'} for ${T.name}`;
+      statusEl.className = 'warn';
+      snapBtn.disabled = true; snapBtn.classList.remove('ready-cta');
+      snapLbl.textContent = 'Snap';
+      digiBtn.disabled = true;
+      return;
+    }
+    if (!this.state.model) {
+      statusEl.textContent = 'Fit unavailable (degenerate points)';
+      statusEl.className = 'warn';
+      snapBtn.disabled = true; snapBtn.classList.remove('ready-cta');
+      snapLbl.textContent = 'Snap';
+      digiBtn.disabled = true;
+      return;
+    }
+    if (this._overlayWarn) {
+      statusEl.textContent = `⚠ Unstable fit — overlay suppressed`;
+      statusEl.title = this._overlayWarn;
+      statusEl.className = 'warn';
+      snapBtn.disabled = true; snapBtn.classList.remove('ready-cta');
+      snapLbl.textContent = 'Snap';
+      digiBtn.disabled = true;
+      return;
+    }
+    // Good fit exists.
+    const errs = this.state.gcps.filter(g => g.residual).map(g => g.residual.err);
+    const rmsV = errs.length ? rms(errs) : null;
+    statusEl.textContent = `Fit: ${T.name.split(' ')[0]} · n=${active} · RMS ${rmsV != null ? formatM(rmsV) : '—'} m`;
+    statusEl.title = 'Fit status';
+    statusEl.className = 'ok';
+    snapBtn.disabled = false;
+    // Pulse only until the user has snapped once this session.
+    snapBtn.classList.toggle('ready-cta', !this._hasSnapped);
+    snapLbl.textContent = this._hasSnapped ? 'Re-snap' : 'Snap';
+    digiBtn.disabled = false;
+  },
+
+  // "Snap" = commit the fit: ensure overlay is rendered, zoom map to it,
+  // and mark digitize as available. This is the visible completion of the
+  // reference step (previously the UI just silently enabled digitize once
+  // minPts was reached with no obvious moment of "done").
+  snap() {
+    if (!this.state.model) { this.toast('Need a valid fit first', 'warn'); return; }
+    this._hasSnapped = true;
+    this.state.showOverlay = true;
+    const cb = document.getElementById('show-overlay');
+    if (cb) cb.checked = true;
+    this.renderOverlay();
+    if (this._overlayWarn) {
+      // Render was suppressed — surface the reason so the user isn't left
+      // staring at a map with nothing on it.
+      this.toast(this._overlayWarn, 'warn');
+      this.updateWorkflowStatus();
+      return;
+    }
+    // overlayBounds is set synchronously by renderOverlay, unlike state.overlay
+    // (which is populated inside the async toBlob callback).
+    const b = this.state.overlayBounds;
+    if (b) {
+      const sw = m2ll(b.minX, b.minY), ne = m2ll(b.maxX, b.maxY);
+      this.map.fitBounds(L.latLngBounds([sw.lat, sw.lng], [ne.lat, ne.lng]), { padding: [40, 40] });
+    }
+    this.updateWorkflowStatus();
+    const errs = this.state.gcps.filter(g => g.residual).map(g => g.residual.err);
+    const rmsV = errs.length ? rms(errs) : null;
+    this.toast(`Snapped · RMS ${rmsV != null ? formatM(rmsV) : '—'} m · digitize enabled`);
+  },
+
+  scheduleRender({ overlay = false, table = false, vectors = false } = {}) {
+    this._needOverlay = this._needOverlay || overlay;
+    this._needTable   = this._needTable   || table;
+    this._needVectors = this._needVectors || vectors;
+    if (this._renderRaf) return;
+    this._renderRaf = requestAnimationFrame(() => {
+      this._renderRaf = null;
+      const doOverlay = this._needOverlay;
+      const doTable   = this._needTable;
+      const doVectors = this._needVectors;
+      this._needOverlay = this._needTable = this._needVectors = false;
+      if (doOverlay) this.renderOverlay();
+      if (doTable)   this.renderTable();
+      if (doVectors) this.updateResidualVectors();
+    });
+  },
+
+  updateStats() {
+    const gcps = this.state.gcps;
+    const active = gcps.filter(g => g.enabled);
+    document.getElementById('stat-count').textContent = gcps.length;
+    document.getElementById('stat-active').textContent = active.length;
+
+    const residuals = active.map(g => g.residual).filter(Boolean);
+    const errs  = residuals.map(r => r.err);
+    const rmsV  = errs.length ? rms(errs) : null;
+    const maxV  = errs.length ? Math.max(...errs) : null;
+    const rmsX  = residuals.length ? rms(residuals.map(r => r.dx)) : null;
+    const rmsY  = residuals.length ? rms(residuals.map(r => r.dy)) : null;
+
+    // a posteriori sigma-0 (unit weight): sqrt(v'v / (2n - p))
+    const T = Transforms[this.state.transform];
+    const p = T.dof;
+    const n = active.length;
+    const dof = 2 * n - p;
+    let sumSq = 0; residuals.forEach(r => { sumSq += r.dx*r.dx + r.dy*r.dy; });
+    const sigma0 = dof > 0 ? Math.sqrt(sumSq / dof) : null;
+
+    // Ground-referenced residuals: Mercator scale factor = 1/cos(φ), so
+    // plane_error × cos(φ) ≈ ground-meter error. Compute PER GCP (each at
+    // its own latitude) then RMS — this is meaningfully more accurate than
+    // a single cos(mean-lat) factor when GCPs span >5° of latitude.
+    const meanLat = active.length
+      ? active.reduce((s,g) => s + g.lat, 0) / active.length : 0;
+    let groundRms = null, groundMax = null;
+    if (residuals.length) {
+      let gSumSq = 0, gMax = 0;
+      active.forEach(g => {
+        if (!g.residual) return;
+        const c = Math.cos(g.lat * D2R);
+        const gerr = g.residual.err * c;
+        gSumSq += gerr * gerr;
+        if (gerr > gMax) gMax = gerr;
+      });
+      groundRms = Math.sqrt(gSumSq / residuals.length);
+      groundMax = gMax;
+    }
+
+    const rmsEl = document.getElementById('stat-rms');
+    const maxEl = document.getElementById('stat-max');
+    rmsEl.textContent = rmsV != null ? formatM(rmsV) : '—';
+    maxEl.textContent = maxV != null ? formatM(maxV) : '—';
+    rmsEl.className = 'val ' + errLevel(rmsV);
+    maxEl.className = 'val ' + errLevel(maxV);
+    rmsEl.title = `RMS total: ${rmsV!=null?formatM(rmsV):'—'} m (Web Mercator plane)\n` +
+                  `RMSx: ${rmsX!=null?formatM(rmsX):'—'} m · RMSy: ${rmsY!=null?formatM(rmsY):'—'} m\n` +
+                  `σ₀ (unit weight): ${sigma0!=null?formatM(sigma0):'—'} m · redundancy (2n−p): ${dof}\n` +
+                  `Ground-m RMS (per-GCP cos φ): ${groundRms!=null?formatM(groundRms):'—'} m · max ${groundMax!=null?formatM(groundMax):'—'} m`;
+
+    const ts = document.getElementById('stat-transform');
+    if (this.state.model) {
+      const m = this.state.model;
+      let head = `Model: <b>${T.name}</b> (${p} params), n=${n}, redundancy=${dof}.`;
+      if (m.kind === 'helmert' && m.params) {
+        const rot = m.params.rotDeg, sc = m.params.scale;
+        head += `<br><span style="color:var(--text-dim);">rot ${rot.toFixed(2)}° · scale ${sc < 0.01 ? sc.toExponential(3) : sc.toFixed(4)} m/px` +
+                (m.reflected ? ' · <b style="color:var(--warn);">reflected</b>' : '') + `</span>`;
+      } else if (m.kind === 'affine' && m.params) {
+        const pa = m.params;
+        const rot = Math.atan2(pa.c, pa.a) * R2D;
+        const scx = Math.hypot(pa.a, pa.c);
+        const scy = Math.hypot(pa.b, pa.d);
+        const shear = ((pa.a*pa.b + pa.c*pa.d) / (scx*scy)) * R2D;
+        head += `<br><span style="color:var(--text-dim);">rot ${rot.toFixed(2)}° · scale ${scx.toFixed(4)}×${scy.toFixed(4)} m/px · shear ${shear.toFixed(2)}°</span>`;
+      }
+      const extra = groundRms != null ? ` · ground≈${formatM(groundRms)} m` : '';
+      ts.innerHTML =
+        head + `<br>` +
+        `RMSx: ${formatM(rmsX)} · RMSy: ${formatM(rmsY)} · σ₀: ${formatM(sigma0)} m${extra}.<br>` +
+        `<span style="color:var(--text-dim);">Residuals are Web Mercator plane m. ` +
+        `Ground-m uses per-GCP cos φ (mean lat ${meanLat.toFixed(1)}°).</span>`;
+    } else {
+      const need = this.minPts() - active.length;
+      ts.textContent = need > 0
+        ? `Need ${need} more point${need===1?'':'s'} for ${T.name}.`
+        : 'Fit unavailable (degenerate GCP configuration — try Affine, check for coincident/collinear points).';
+    }
+
+    // Output GSD readout when an overlay is built
+    if (this.state.overlayBounds && this.state.overlayPx.w) {
+      const { minX, maxX, minY, maxY } = this.state.overlayBounds;
+      const gsdX = (maxX - minX) / this.state.overlayPx.w;
+      const gsdY = (maxY - minY) / this.state.overlayPx.h;
+      ts.innerHTML += `<br><span style="color:var(--text-dim);">Output GSD: ` +
+        `${formatM(gsdX)} × ${formatM(gsdY)} m/px (plane) · ${this.state.overlayPx.w}×${this.state.overlayPx.h}</span>`;
+    }
+  },
+
+  updateResidualVectors() {
+    this.residualLayer.clearLayers();
+    const model = this.state.model;
+    if (!model) return;
+    this.state.gcps.forEach(g => {
+      if (!g.enabled || !g.residual) return;
+      const [mx, my] = model.forward(g.px, g.py);
+      const predicted = m2ll(mx, my);
+      const line = L.polyline(
+        [[g.lat, g.lng], [predicted.lat, predicted.lng]],
+        { color: '#f56565', weight: 2, opacity: 0.9, interactive: false }
+      );
+      line.addTo(this.residualLayer);
+    });
+  },
+
+  renderTable() {
+    const tb = this.dom.tbody;
+    tb.innerHTML = '';
+    let sorted = [...this.state.gcps];
+    const col = this.state.sort.col, asc = this.state.sort.asc ? 1 : -1;
+    sorted.sort((a, b) => {
+      const av = col === 'err' ? (a.residual ? a.residual.err : -1) : a[col];
+      const bv = col === 'err' ? (b.residual ? b.residual.err : -1) : b[col];
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      return (av > bv ? 1 : av < bv ? -1 : 0) * asc;
+    });
+    // Worst err highlighting
+    const errs = this.state.gcps.filter(g => g.residual).map(g => g.residual.err);
+    const maxErr = errs.length ? Math.max(...errs) : 0;
+    const rmsErr = errs.length ? rms(errs) : 0;
+    for (const g of sorted) {
+      const tr = document.createElement('tr');
+      tr.className = (this.state.selected === g.id ? 'selected ' : '') + (g.enabled ? '' : 'disabled');
+      const errVal = g.residual ? g.residual.err : null;
+      const errCls = errVal == null ? '' :
+        (errVal === maxErr && errVal > 2 * rmsErr && errs.length > Transforms[this.state.transform].minPts) ? 'worst' :
+        (errVal > 2 * rmsErr) ? 'high' : '';
+      tr.innerHTML =
+        `<td><input type="checkbox" class="gcp-check" ${g.enabled?'checked':''} data-id="${g.id}"></td>` +
+        `<td><span class="gcp-id">${g.id}</span></td>` +
+        `<td>${g.px.toFixed(1)}</td>` +
+        `<td>${g.py.toFixed(1)}</td>` +
+        `<td>${g.lat.toFixed(6)}</td>` +
+        `<td>${g.lng.toFixed(6)}</td>` +
+        `<td class="err-cell ${errCls}">${errVal == null ? '—' : formatM(errVal)}</td>` +
+        `<td><button data-action="del" data-id="${g.id}" style="padding:2px 5px; font-size:10px; color:var(--danger); background:transparent; border:none;"><i class="fas fa-times"></i></button></td>`;
+      tr.addEventListener('click', ev => {
+        if (ev.target.matches('input,button,i')) return;
+        this.selectGcp(g.id);
+        if (g.mapMarker) this.map.panTo(g.mapMarker.getLatLng());
+      });
+      tb.appendChild(tr);
+    }
+    tb.querySelectorAll('input.gcp-check').forEach(cb => {
+      cb.addEventListener('change', () => {
+        this.toggleGcpEnabled(+cb.dataset.id);
+      });
+    });
+    tb.querySelectorAll('button[data-action=del]').forEach(b => {
+      b.addEventListener('click', () => this.removeGcp(+b.dataset.id));
+    });
+
+    // Mark worst/high error visually on markers too
+    this.state.gcps.forEach(g => {
+      const errVal = g.residual ? g.residual.err : null;
+      const worst = errVal != null && errVal === maxErr && errVal > 2 * rmsErr
+        && errs.length > Transforms[this.state.transform].minPts;
+      const high = errVal != null && errVal > 2 * rmsErr;
+      if (g.imgEl) {
+        g.imgEl.classList.toggle('worst-err', worst);
+        g.imgEl.classList.toggle('high-err', high && !worst);
+      }
+      const ic = g.mapMarker && g.mapMarker.getElement() && g.mapMarker.getElement().querySelector('.gcp-map-icon');
+      if (ic) {
+        ic.classList.toggle('worst-err', worst);
+        ic.classList.toggle('high-err', high && !worst);
+      }
+    });
+
+    // Sorted col indicator
+    document.querySelectorAll('#gcp-table th').forEach(th => th.classList.remove('sorted','asc'));
+    const cols = [null, 'id', 'px', 'py', 'lat', 'lng', 'err', null];
+    const idx = cols.indexOf(this.state.sort.col);
+    if (idx >= 0) {
+      const th = document.querySelectorAll('#gcp-table th')[idx];
+      th.classList.add('sorted');
+      if (this.state.sort.asc) th.classList.add('asc');
+    }
+  },
+
+  // ---------- Overlay rendering -------------------------------------------
+  clearOverlay() {
+    if (this.state.overlay) { this.state.overlay.remove(); this.state.overlay = null; }
+    if (this._bboxLayer) { this._bboxLayer.remove(); }
+    this.state.overlayCanvas = null;
+    this.state.overlayBounds = null;
+  },
+
+  renderOverlay() {
+    if (!this.state.showOverlay) { this.clearOverlay(); return; }
+    const model = this.state.model;
+    if (!model || !this.state.img.loaded) { this.clearOverlay(); return; }
+    // Transform the four image corners to mercator, bound the box.
+    const w = this.state.img.w, h = this.state.img.h;
+    const srcCorners = [[0,0],[w,0],[w,h],[0,h]];
+    const dst = srcCorners.map(([x,y]) => model.forward(x,y));
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    dst.forEach(([X,Y]) => {
+      if (!Number.isFinite(X) || !Number.isFinite(Y)) return;
+      minX = Math.min(minX, X); maxX = Math.max(maxX, X);
+      minY = Math.min(minY, Y); maxY = Math.max(maxY, Y);
+    });
+    if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) { this.clearOverlay(); return; }
+
+    // Sanity check: when the fit is unstable (e.g. 3 GCPs on an affine with
+    // near-collinear points), the projected image corners can land thousands
+    // of km from the GCPs. The naive path would then clamp to world bounds
+    // and draw a world-spanning, effectively invisible raster. Detect that
+    // and refuse to render with a clear diagnostic instead.
+    const active = this.state.gcps.filter(g => g.enabled);
+    if (active.length) {
+      let gMinX = Infinity, gMaxX = -Infinity, gMinY = Infinity, gMaxY = -Infinity;
+      active.forEach(g => {
+        gMinX = Math.min(gMinX, g.mx); gMaxX = Math.max(gMaxX, g.mx);
+        gMinY = Math.min(gMinY, g.my); gMaxY = Math.max(gMaxY, g.my);
+      });
+      const gcpSpan = Math.max(gMaxX - gMinX, gMaxY - gMinY, 1);
+      const imgSpan = Math.max(maxX - minX, maxY - minY);
+      const ratio = imgSpan / gcpSpan;
+      // If the image bbox is >50× the GCP bbox, the fit is extrapolating
+      // wildly. Bail with a clear message rather than produce garbage.
+      if (ratio > 50) {
+        this.clearOverlay();
+        this._overlayWarn = `Fit is unstable (image bbox is ${ratio.toFixed(0)}× the GCP span). ` +
+          `Add another GCP, pick a simpler transform (Helmert), or spread your points out more.`;
+        this.updateWorkflowStatus();
+        return;
+      }
+      this._overlayWarn = null;
+    }
+
+    // Clamp to valid mercator extent
+    const M = 20037508.342789244;
+    minX = Math.max(minX, -M); maxX = Math.min(maxX,  M);
+    minY = Math.max(minY, -M); maxY = Math.min(maxY,  M);
+
+    // Output canvas resolution: cap so we don't blow memory.
+    // Try to roughly match source resolution along the longer axis.
+    const rangeX = maxX - minX, rangeY = maxY - minY;
+    const MAX_PX = 2048;
+    let outW, outH;
+    if (rangeX >= rangeY) {
+      outW = Math.min(MAX_PX, Math.max(w, 512));
+      outH = Math.max(64, Math.round(outW * rangeY / rangeX));
+    } else {
+      outH = Math.min(MAX_PX, Math.max(h, 512));
+      outW = Math.max(64, Math.round(outH * rangeX / rangeY));
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = outW; canvas.height = outH;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    if (model.kind === 'translation' || model.kind === 'helmert' || model.kind === 'affine') {
+      // Fast path: browser-native affine via setTransform.
+      //   output_px_x = (mx - minX) / rangeX * outW
+      //   output_px_y = (maxY - my) / rangeY * outH
+      // mx = a*px + b*py + tx ; my = c*px + d*py + ty
+      const [a, b, tx, c, d, ty] = model.affine6;
+      const sx = outW / rangeX;
+      const sy = outH / rangeY;
+      const A = sx * a,  B = sx * b,  C = sx * (tx - minX);
+      const D = -sy * c, E = -sy * d, F = sy * (maxY - ty);
+      ctx.setTransform(A, D, B, E, C, F);
+      ctx.drawImage(this.dom.img, 0, 0);
+      ctx.setTransform(1,0,0,1,0,0);
+    } else {
+      // Projective — per-pixel inverse mapping in JS.
+      // Downscale the source first so the inner loop does not blow memory
+      // on big rasters (getImageData is O(width × height × 4)).
+      const SRC_MAX = 1024;
+      let srcW = w, srcH = h, scaleS = 1;
+      if (Math.max(w, h) > SRC_MAX) {
+        scaleS = SRC_MAX / Math.max(w, h);
+        srcW = Math.max(1, Math.round(w * scaleS));
+        srcH = Math.max(1, Math.round(h * scaleS));
+      }
+      const srcCanvas = this._srcScratch || (this._srcScratch = document.createElement('canvas'));
+      srcCanvas.width = srcW; srcCanvas.height = srcH;
+      const sctx = srcCanvas.getContext('2d');
+      sctx.imageSmoothingEnabled = true;
+      sctx.imageSmoothingQuality = 'high';
+      sctx.clearRect(0, 0, srcW, srcH);
+      sctx.drawImage(this.dom.img, 0, 0, srcW, srcH);
+      const src = sctx.getImageData(0, 0, srcW, srcH).data;
+      const out = ctx.createImageData(outW, outH);
+      const od = out.data;
+      const inv = model.inverse;
+      const sW1 = srcW - 1, sH1 = srcH - 1;
+      for (let j = 0; j < outH; j++) {
+        const Y = maxY - (j + 0.5) / outH * rangeY;
+        const rowBase = j * outW * 4;
+        for (let i = 0; i < outW; i++) {
+          const X = minX + (i + 0.5) / outW * rangeX;
+          const pInv = inv(X, Y);
+          const px = pInv[0] * scaleS, py = pInv[1] * scaleS;
+          const o = rowBase + i * 4;
+          if (px < 0 || py < 0 || px > sW1 || py > sH1) {
+            od[o+3] = 0;   // transparent outside source
+            continue;
+          }
+          const x0 = Math.floor(px), y0 = Math.floor(py);
+          const x1 = Math.min(sW1, x0+1), y1 = Math.min(sH1, y0+1);
+          const fx = px - x0, fy = py - y0;
+          const i00 = (y0*srcW + x0) * 4, i10 = (y0*srcW + x1) * 4,
+                i01 = (y1*srcW + x0) * 4, i11 = (y1*srcW + x1) * 4;
+          const w00 = (1-fx)*(1-fy), w10 = fx*(1-fy), w01 = (1-fx)*fy, w11 = fx*fy;
+          od[o]   = src[i00]  *w00 + src[i10]  *w10 + src[i01]  *w01 + src[i11]  *w11;
+          od[o+1] = src[i00+1]*w00 + src[i10+1]*w10 + src[i01+1]*w01 + src[i11+1]*w11;
+          od[o+2] = src[i00+2]*w00 + src[i10+2]*w10 + src[i01+2]*w01 + src[i11+2]*w11;
+          od[o+3] = src[i00+3]*w00 + src[i10+3]*w10 + src[i01+3]*w01 + src[i11+3]*w11;
+        }
+      }
+      ctx.putImageData(out, 0, 0);
+    }
+
+    // Convert the mercator bbox → a lat/lng bounds for L.imageOverlay.
+    const sw = m2ll(minX, minY), ne = m2ll(maxX, maxY);
+    const bounds = L.latLngBounds([sw.lat, sw.lng], [ne.lat, ne.lng]);
+
+    this.state.overlayCanvas = canvas;
+    this.state.overlayBounds = { minX, maxX, minY, maxY };
+    this.state.overlayPx = { w: outW, h: outH };
+
+    // Always draw the overlay footprint as a green dashed rectangle on the
+    // map — QGIS does this, and it's invaluable for catching "my overlay
+    // rendered but it's 10,000 km away" failure modes. The outline lives in
+    // its own pane above the overlay so you can see it even through the
+    // warped image.
+    if (!this._bboxLayer) {
+      this._bboxLayer = L.rectangle(bounds, {
+        pane: 'markerPane',
+        color: '#00d4aa', weight: 2, opacity: 0.9, dashArray: '6,6',
+        fill: false, interactive: false,
+      }).addTo(this.map);
+    } else {
+      this._bboxLayer.setBounds(bounds);
+      if (!this.map.hasLayer(this._bboxLayer)) this._bboxLayer.addTo(this.map);
+    }
+
+    // Sanity-check the rendered canvas: if it's fully transparent/empty,
+    // toBlob will still return a valid PNG but the overlay will render as
+    // nothing. Sample a handful of pixels to detect silent failures.
+    try {
+      const probe = ctx.getImageData(Math.floor(outW/2), Math.floor(outH/2), 1, 1).data;
+      const hasContent = probe[3] > 0;
+      if (!hasContent) {
+        // Sample corners too before giving up.
+        const c1 = ctx.getImageData(0, 0, 1, 1).data;
+        const c2 = ctx.getImageData(outW-1, outH-1, 1, 1).data;
+        if (c1[3] === 0 && c2[3] === 0) {
+          console.warn('[georef] Warp canvas is fully transparent. Output:', outW, 'x', outH,
+                       '· image:', w, 'x', h, '· model:', model.kind);
+        }
+      }
+    } catch (e) {
+      // getImageData throws SecurityError on tainted canvases (CORS-blocked source image).
+      this.clearOverlay();
+      this._overlayWarn = `Image is CORS-tainted — can't warp. Re-load the source as a local file or paste.`;
+      this.updateWorkflowStatus();
+      this.toast(this._overlayWarn, 'warn');
+      console.error('[georef] Canvas read failed (likely CORS):', e);
+      return;
+    }
+
+    // Synchronous data URL: no race conditions with rapid re-renders, and
+    // we can attach the Leaflet layer immediately. For a 2048×2048 canvas
+    // this is ~4 MB of base64 which is fine in memory; we don't retain it.
+    let url;
+    try {
+      url = canvas.toDataURL('image/png');
+    } catch (e) {
+      this.clearOverlay();
+      this._overlayWarn = `Image is CORS-tainted — can't warp. Re-load the source as a local file or paste.`;
+      this.updateWorkflowStatus();
+      this.toast(this._overlayWarn, 'warn');
+      console.error('[georef] toDataURL failed:', e);
+      return;
+    }
+    if (!url || url === 'data:,') {
+      console.error('[georef] toDataURL returned empty. Canvas size:', outW, 'x', outH);
+      this.toast('Failed to encode warped image', 'err');
+      return;
+    }
+    if (this.state.overlay) {
+      this.state.overlay.setUrl(url);
+      this.state.overlay.setBounds(bounds);
+      this.state.overlay.setOpacity(this.state.opacity);
+    } else {
+      this.state.overlay = L.imageOverlay(url, bounds, {
+        opacity: this.state.opacity, pane: 'warpPane', interactive: false,
+      }).addTo(this.map);
+    }
+  },
+
+  setOpacity(v) {
+    this.state.opacity = +v;
+    document.getElementById('op-val').textContent = Math.round(v * 100) + '%';
+    if (this.state.overlay) this.state.overlay.setOpacity(+v);
+  },
+  toggleOverlay(on) {
+    this.state.showOverlay = !!on;
+    if (on) this.renderOverlay(); else this.clearOverlay();
+  },
+  setLockView(on) { this.state.lockView = !!on; },
+
+  fitToOverlay() {
+    const b = this.state.overlayBounds;
+    if (!b) {
+      this.toast('No overlay to fit (need a valid fit first)', 'warn');
+      return;
+    }
+    const sw = m2ll(b.minX, b.minY), ne = m2ll(b.maxX, b.maxY);
+    this.map.fitBounds(L.latLngBounds([sw.lat, sw.lng], [ne.lat, ne.lng]), { padding: [40, 40] });
+  },
+  fitToGcps() {
+    const enabled = this.state.gcps.filter(g => g.enabled);
+    if (!enabled.length) { this.toast('No GCPs to fit', 'warn'); return; }
+    if (enabled.length === 1) {
+      this.map.setView([enabled[0].lat, enabled[0].lng], Math.max(this.map.getZoom(), 14));
+      return;
+    }
+    const b = L.latLngBounds(enabled.map(g => [g.lat, g.lng]));
+    this.map.fitBounds(b, { padding: [60, 60] });
+  },
+
+  setBasemap(k) {
+    const cur = this.state.mapBasemapKey;
+    if (cur && cur !== k && this.basemaps[cur]) this.map.removeLayer(this.basemaps[cur]);
+    if (this.basemaps[k] && !this.map.hasLayer(this.basemaps[k])) this.basemaps[k].addTo(this.map);
+    this.state.mapBasemapKey = k;
+    // Keep both basemap pickers (header + map floating panel) in sync.
+    const a = document.getElementById('basemap-sel');
+    const b = document.getElementById('basemap-sel-header');
+    if (a && a.value !== k) a.value = k;
+    if (b && b.value !== k) b.value = k;
+    this.save();
+  },
+
+  toggleSide() {
+    document.getElementById('side').classList.toggle('collapsed');
+    setTimeout(() => this.map.invalidateSize(), 250);
+  },
+
+  toggleExportMenu(ev) {
+    ev.stopPropagation();
+    document.getElementById('export-menu').classList.toggle('open');
+  },
+
+  // ------- Exports ---------------------------------------------------------
+  ensureReady() {
+    if (!this.state.overlayCanvas) { this.toast('Need a valid fit (check min points)', 'warn'); return false; }
+    return true;
+  },
+
+  // GeoTIFF — 8-bit RGBA, EPSG:3857, ModelTiepoint + ModelPixelScale.
+  // RGBA (not RGB) so the transparent regions outside the warped quad are
+  // preserved as alpha=0 instead of being flattened to opaque black.
+  async exportGeoTIFF() {
+    if (!this.ensureReady()) return;
+    document.getElementById('export-menu').classList.remove('open');
+    this.showLoader('Writing GeoTIFF…');
+    try {
+      await this.ensureGeoTIFF();
+      const c = this.state.overlayCanvas;
+      const { w, h } = this.state.overlayPx;
+      const { minX, maxY, maxX, minY } = this.state.overlayBounds;
+      const pxX = (maxX - minX) / w;
+      const pxY = (maxY - minY) / h;
+      const ctx = c.getContext('2d');
+      const rgba = ctx.getImageData(0, 0, w, h).data;
+      // writeArrayBuffer takes a flat Uint8Array laid out RGBARGBA…
+      // `new Uint8Array(rgba)` copies the Uint8ClampedArray → Uint8Array
+      // without the needless extra ArrayBuffer.slice(0) roundtrip.
+      const out = new Uint8Array(rgba);
+
+      const metadata = {
+        height: h, width: w,
+        ModelTiepoint: [0, 0, 0, minX, maxY, 0],   // UL pixel corner, RasterPixelIsArea
+        ModelPixelScale: [pxX, pxY, 0],
+        ProjectedCSTypeGeoKey: 3857,               // EPSG:3857 (projected)
+        GTModelTypeGeoKey: 1,                      // ModelTypeProjected
+        GTRasterTypeGeoKey: 1,                     // RasterPixelIsArea
+        PCSCitationGeoKey: 'WGS 84 / Pseudo-Mercator',
+        GTCitationGeoKey: 'WGS 84 / Pseudo-Mercator',
+        PhotometricInterpretation: 2,              // RGB
+        BitsPerSample: [8, 8, 8, 8],
+        SampleFormat: [1, 1, 1, 1],                // unsigned integer
+        SamplesPerPixel: 4,
+        ExtraSamples: [2],                         // 2 = unassociated alpha
+        Compression: 1,                            // uncompressed (max compatibility)
+        PlanarConfiguration: 1,                    // chunky RGBA
+      };
+      const tiff = await GeoTIFF.writeArrayBuffer(out, metadata);
+      this.download(new Blob([tiff], { type: 'image/tiff' }), this.defaultName() + '.tif');
+      this.toast('GeoTIFF exported');
+    } catch (e) {
+      console.error(e);
+      this.toast('GeoTIFF export failed: ' + e.message, 'err');
+    } finally {
+      this.hideLoader();
+    }
+  },
+
+  // geotiff.js is ~250 KB and only needed for GeoTIFF export; lazy-load it.
+  ensureGeoTIFF() {
+    if (typeof GeoTIFF !== 'undefined' && GeoTIFF.writeArrayBuffer) return Promise.resolve();
+    if (this._geotiffPromise) return this._geotiffPromise;
+    this._geotiffPromise = new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js';
+      s.onload = () => res();
+      s.onerror = () => rej(new Error('Failed to load geotiff.js'));
+      document.head.appendChild(s);
+    });
+    return this._geotiffPromise;
+  },
+
+  async exportWorldFile(fmt) {
+    if (!this.ensureReady()) return;
+    document.getElementById('export-menu').classList.remove('open');
+    this.showLoader(`Packaging ${fmt.toUpperCase()} + world file…`);
+    try {
+      const c = this.state.overlayCanvas;
+      const { w, h } = this.state.overlayPx;
+      const { minX, maxY, maxX, minY } = this.state.overlayBounds;
+      const pxX = (maxX - minX) / w;
+      const pxY = (maxY - minY) / h;
+      const mime = fmt === 'jpeg' ? 'image/jpeg' : 'image/png';
+      const quality = fmt === 'jpeg' ? 0.92 : undefined;
+
+      const imgBlob = await new Promise(res => {
+        if (fmt === 'jpeg') {
+          // Flatten RGBA over black for JPEG
+          const flat = document.createElement('canvas');
+          flat.width = w; flat.height = h;
+          const fctx = flat.getContext('2d');
+          fctx.fillStyle = '#000';
+          fctx.fillRect(0, 0, w, h);
+          fctx.drawImage(c, 0, 0);
+          flat.toBlob(b => res(b), mime, quality);
+        } else {
+          c.toBlob(b => res(b), mime);
+        }
+      });
+
+      // World file: line 1 = A (px size X), 2 = D (row rotation, 0), 3 = B (col rotation, 0),
+      // 4 = E (-px size Y), 5 = C (top-left map X of pixel center), 6 = F (top-left map Y of pixel center)
+      const A = pxX, E = -pxY;
+      const C = minX + pxX / 2;
+      const F = maxY - pxY / 2;
+      const wf = [A, 0, 0, E, C, F].map(v => v.toFixed(10)).join('\n') + '\n';
+      const ext = fmt === 'jpeg' ? 'jpg' : 'png';
+      const wfExt = fmt === 'jpeg' ? 'jgw' : 'pgw';
+      const prj = WKT_EPSG_3857;
+      const aux = AUX_EPSG_3857;
+
+      const zip = new JSZip();
+      const base = this.defaultName();
+      zip.file(`${base}.${ext}`, imgBlob);
+      zip.file(`${base}.${wfExt}`, wf);
+      zip.file(`${base}.prj`, prj);
+      zip.file(`${base}.${ext}.aux.xml`, aux);
+      const z = await zip.generateAsync({ type: 'blob' });
+      this.download(z, `${base}_${ext}.zip`);
+      this.toast(`${fmt.toUpperCase()} + world file exported`);
+    } catch (e) {
+      console.error(e);
+      this.toast('Export failed: ' + e.message, 'err');
+    } finally {
+      this.hideLoader();
+    }
+  },
+
+  exportPoints() {
+    document.getElementById('export-menu').classList.remove('open');
+    if (!this.state.gcps.length) { this.toast('No GCPs to export', 'warn'); return; }
+    // QGIS format:
+    //   mapX,mapY,pixelX,pixelY,enable,dX,dY,residual
+    const lines = ['mapX,mapY,pixelX,pixelY,enable,dX,dY,residual'];
+    this.state.gcps.forEach(g => {
+      const dx = g.residual ? g.residual.dx.toFixed(4) : '0';
+      const dy = g.residual ? g.residual.dy.toFixed(4) : '0';
+      const er = g.residual ? g.residual.err.toFixed(4) : '0';
+      // QGIS stores mapX/mapY in CRS of source image. We emit mercator (EPSG:3857).
+      lines.push([g.mx.toFixed(4), g.my.toFixed(4),
+                  g.px.toFixed(4), (-g.py).toFixed(4), // QGIS expects negative Y for pixel
+                  g.enabled ? 1 : 0, dx, dy, er].join(','));
+    });
+    const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/csv' });
+    this.download(blob, this.defaultName() + '.points');
+    this.toast('GCP .points exported');
+  },
+
+  // Resume flow: pick the image first, then auto-prompt for the .points
+  // file once it loads. Designed for returning users who exported GCPs
+  // at the end of a session and want to pick up where they left off.
+  importPointsOnly() {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/*';
+    inp.onchange = () => {
+      const f = inp.files[0]; if (!f) return;
+      // After the image finishes loading, chain into the .points picker.
+      const onLoaded = () => {
+        this.dom.img.removeEventListener('load', onLoaded);
+        // Small delay so loadSrc's own handler finishes first
+        // (it calls clearGcps which we'd otherwise fight with).
+        setTimeout(() => this.importPoints(), 100);
+      };
+      this.dom.img.addEventListener('load', onLoaded);
+      this.loadFile(f);
+    };
+    inp.click();
+  },
+
+  // Import a QGIS-style .points file to resume a session.
+  // Requires an image to be loaded first — GCPs reference pixel coordinates
+  // in the image's native coordinate system, so we can't place them on a
+  // nonexistent image. If the image dimensions are wildly different from
+  // what the .points expect, we warn but proceed (let the user decide).
+  importPoints() {
+    document.getElementById('export-menu').classList.remove('open');
+    if (!this.state.img.loaded) {
+      this.toast('Load the image first, then import .points', 'warn');
+      return;
+    }
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.points,.csv,.txt';
+    inp.onchange = () => {
+      const f = inp.files[0]; if (!f) return;
+      const r = new FileReader();
+      r.onload = () => {
+        try {
+          const txt = r.result;
+          const rows = txt.trim().split(/\r?\n/).filter(l => l.trim());
+          if (!rows.length) throw new Error('empty file');
+          const startIdx = /[a-zA-Z]/.test(rows[0]) ? 1 : 0;
+          const parsed = [];
+          const iw = this.state.img.w, ih = this.state.img.h;
+          let oob = 0;
+          for (let i = startIdx; i < rows.length; i++) {
+            const parts = rows[i].split(',');
+            if (parts.length < 4) continue;
+            const mx = parseFloat(parts[0]), my = parseFloat(parts[1]);
+            const px = parseFloat(parts[2]), py = -parseFloat(parts[3]);
+            const enable = parts[4] != null && parts[4] !== ''
+              ? parseInt(parts[4], 10) !== 0 : true;
+            if (!Number.isFinite(mx) || !Number.isFinite(my) ||
+                !Number.isFinite(px) || !Number.isFinite(py)) continue;
+            if (px < -2 || py < -2 || px > iw + 2 || py > ih + 2) oob++;
+            const ll = m2ll(mx, my);
+            parsed.push({ px, py, lat: ll.lat, lng: ll.lng, enabled: enable });
+          }
+          if (!parsed.length) throw new Error('no valid rows');
+          if (oob > 0 && !confirm(
+              `${oob} of ${parsed.length} GCPs fall outside the image (${iw}×${ih}). ` +
+              `This usually means the .points file was for a different image. Import anyway?`)) {
+            return;
+          }
+          this.clearGcps(true);
+          parsed.forEach(p => this.addGcp(p.px, p.py, p.lat, p.lng, { enabled: p.enabled }));
+          // Zoom both panes to the imported set.
+          this.imgFit();
+          this.fitToGcps();
+          this.updateWorkflowStatus();
+          this.toast(`Imported ${parsed.length} GCP${parsed.length===1?'':'s'} — resuming`);
+        } catch (e) {
+          this.toast('Import failed: ' + e.message, 'err');
+        }
+      };
+      r.readAsText(f);
+    };
+    inp.click();
+  },
+
+  exportGeoJSON() {
+    document.getElementById('export-menu').classList.remove('open');
+    const gj = this.drawnItems.toGeoJSON();
+    if (!gj.features.length) { this.toast('No digitized features', 'warn'); return; }
+    // Normalize longitudes to (-180, 180] and clamp latitudes to avoid invalid
+    // GeoJSON when users draw across the antimeridian or right at the poles.
+    // Note: this does NOT split polygons/lines at ±180° (RFC 7946 recommends
+    // that, but it's non-trivial). Good enough for most digitizing workflows.
+    const fix = c => (typeof c[0] === 'number')
+      ? [Number((((c[0] + 180) % 360 + 360) % 360 - 180).toFixed(7)),
+         Number(Math.max(-90, Math.min(90, c[1])).toFixed(7))]
+      : c.map(fix);
+    gj.features.forEach(f => {
+      if (f.geometry && f.geometry.coordinates)
+        f.geometry.coordinates = fix(f.geometry.coordinates);
+    });
+    const blob = new Blob([JSON.stringify(gj, null, 2)], { type: 'application/geo+json' });
+    this.download(blob, this.defaultName() + '.geojson');
+    this.toast('GeoJSON exported');
+  },
+
+  defaultName() {
+    return 'georef_' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  },
+  download(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+
+  // ------- Persistence ----------------------------------------------------
+  save() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => {
+      try {
+        localStorage.setItem('georef4', JSON.stringify({
+          transform: this.state.transform,
+          basemap: this.state.mapBasemapKey,
+          opacity: this.state.opacity,
+          showOverlay: this.state.showOverlay,
+          gcps: this.state.gcps.map(g => ({
+            id: g.id, enabled: g.enabled, px: g.px, py: g.py, lat: g.lat, lng: g.lng,
+          })),
+        }));
+      } catch (e) { /* storage full / private mode */ }
+    }, 400);
+  },
+  restoreFromStorage() {
+    try {
+      const raw = localStorage.getItem('georef4');
+      if (!raw) return;
+      const s = JSON.parse(raw);
+      if (s.transform) { this.state.transform = s.transform; document.getElementById('transform-sel').value = s.transform; }
+      if (s.basemap) { this.state.mapBasemapKey = s.basemap; document.getElementById('basemap-sel').value = s.basemap; this.setBasemap(s.basemap); }
+      if (s.opacity != null) { this.state.opacity = s.opacity; document.getElementById('op-val').textContent = Math.round(s.opacity*100)+'%'; }
+      if (typeof s.showOverlay === 'boolean') { this.state.showOverlay = s.showOverlay; document.getElementById('show-overlay').checked = s.showOverlay; }
+      // Do NOT auto-restore GCPs without an image (they're tied to pixel coords).
+    } catch (e) {}
+  },
+
+  // ------- Misc ------------------------------------------------------------
+  showLoader(msg) {
+    document.getElementById('loader-msg').textContent = msg || 'Working…';
+    this.dom.loader.classList.add('active');
+  },
+  hideLoader() { this.dom.loader.classList.remove('active'); },
+  toast(msg, level) {
+    const t = this.dom.toast;
+    t.querySelector('span').textContent = msg;
+    t.className = ''; if (level) t.className = level;
+    requestAnimationFrame(() => { t.style.opacity = '1'; });
+    clearTimeout(this._toastT);
+    this._toastT = setTimeout(() => t.style.opacity = '0', 3200);
+  },
+};
+
+function formatM(v) {
+  if (v == null || !Number.isFinite(v)) return '—';
+  if (v < 1)       return v.toFixed(3);
+  if (v < 100)     return v.toFixed(2);
+  if (v < 10000)   return v.toFixed(1);
+  return (v / 1000).toFixed(2) + 'k';
+}
+function errLevel(v) {
+  if (v == null || !Number.isFinite(v)) return '';
+  if (v < 1)   return 'ok';
+  if (v < 50)  return '';
+  if (v < 500) return 'warn';
+  return 'err';
+}
+
+// EPSG:3857 WKT + aux.xml so ArcGIS/QGIS pick it up automatically.
+const WKT_EPSG_3857 = `PROJCS["WGS 84 / Pseudo-Mercator",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563,AUTHORITY["EPSG","7030"]],AUTHORITY["EPSG","6326"]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4326"]],PROJECTION["Mercator_Auxiliary_Sphere"],PARAMETER["False_Easting",0.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",0.0],PARAMETER["Standard_Parallel_1",0.0],PARAMETER["Auxiliary_Sphere_Type",0.0],UNIT["Meter",1.0],AUTHORITY["EPSG","3857"]]`;
+const AUX_EPSG_3857 = `<PAMDataset><SRS>${WKT_EPSG_3857.replace(/"/g,'&quot;')}</SRS></PAMDataset>`;
+
+window.addEventListener('DOMContentLoaded', () => App.init());
+</script>
+</body>
+</html>

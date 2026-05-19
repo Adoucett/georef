@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GeoRef V17 | Direct Shift</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css" />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <style>
+        :root {
+            --bg-app: #1A202C; --bg-panel: #2D3748; --bg-sidebar: #171923;
+            --border: #4A5568; --primary: #00D4AA; --primary-hover: #00B38F;
+            --text-main: #FFFFFF; --text-muted: #CBD5E0; --danger: #F56565;
+        }
+        body, html { height: 100%; margin: 0; overflow: hidden; font-family: 'Inter', sans-serif; background: var(--bg-app); color: var(--text-main); }
+        #app { display: flex; flex-direction: column; height: 100vh; }
+
+        header { height: 56px; background: var(--bg-sidebar); border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 20px; justify-content: space-between; z-index: 2000; box-shadow: 0 2px 4px rgba(0,0,0,0.3); }
+        .brand { font-weight: 700; font-size: 16px; display: flex; align-items: center; gap: 10px; }
+        .brand-icon { width: 32px; height: 32px; background: var(--primary); border-radius: 6px; display: flex; align-items: center; justify-content: center; color: #171923; font-size: 18px; }
+        .toolbar { display: flex; gap: 12px; align-items: center; }
+
+        #workspace { flex: 1; position: relative; }
+        #map { width: 100%; height: 100%; z-index: 1; background: #000; }
+
+        /* OVERLAY IMAGE */
+        .warp-img { 
+            position: absolute; top: 0; left: 0; transform-origin: 0 0; 
+            opacity: 0.7; user-select: none; pointer-events: auto; 
+            cursor: grab; transition: opacity 0.2s; will-change: transform;
+        }
+        .warp-img:active { cursor: grabbing; }
+        .warp-img.linking { cursor: crosshair !important; }
+
+        /* UI */
+        .float-panel { position: absolute; top: 16px; right: 16px; width: 280px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; z-index: 1000; box-shadow: 0 4px 12px rgba(0,0,0,0.3); display: flex; flex-direction: column; gap: 12px; }
+        .float-panel h4 { margin: 0 0 6px 0; font-size: 11px; color: var(--text-muted); text-transform: uppercase; font-weight: 600; letter-spacing: 0.5px; }
+        select, input[type=range] { width: 100%; background: var(--bg-app); border: 1px solid var(--border); color: var(--text-main); padding: 8px; border-radius: 4px; outline: none; font-size: 13px; }
+        
+        button { background: var(--bg-panel); border: 1px solid var(--border); color: var(--text-main); padding: 8px 16px; border-radius: 4px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; transition: all 0.2s; }
+        button:hover { background: #4A5568; border-color: #718096; }
+        button.primary { background: var(--primary); color: #171923; border: none; font-weight: 600; }
+        button.primary:hover { background: var(--primary-hover); }
+        button.active { background: var(--primary); color: #171923; border-color: var(--primary); }
+
+        #bottom-bar { position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); background: var(--bg-panel); border: 1px solid var(--border); padding: 8px 12px; border-radius: 50px; display: none; gap: 12px; z-index: 2000; box-shadow: 0 4px 20px rgba(0,0,0,0.4); align-items: center; }
+        .fab { width: 44px; height: 44px; border-radius: 50%; justify-content: center; font-size: 18px; padding: 0; background: var(--bg-app); }
+        .fab.active { background: var(--primary); color: #171923; border-color: var(--primary); box-shadow: 0 0 15px rgba(0, 212, 170, 0.4); }
+
+        /* MARKERS */
+        .marker-dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid white; box-shadow: 0 2px 4px rgba(0,0,0,0.5); }
+        .marker-source { background: var(--danger); }
+        .marker-dest { background: var(--primary); }
+        
+        #toast { position: fixed; bottom: 100px; left: 50%; transform: translateX(-50%); background: var(--bg-panel); color: var(--text-main); padding: 10px 20px; border-radius: 30px; font-size: 13px; font-weight: 500; border: 1px solid var(--primary); opacity: 0; pointer-events: none; transition: opacity 0.3s; z-index: 9999; }
+        
+        .leaflet-bar { border: none !important; }
+        .leaflet-bar a { background-color: var(--bg-panel) !important; color: var(--text-muted) !important; border: 1px solid var(--border) !important; margin-bottom: 4px !important; border-radius: 4px !important; }
+        .leaflet-bar a:hover { background-color: var(--bg-app) !important; color: var(--text-main) !important; }
+        .leaflet-draw-toolbar a { color: var(--primary) !important; }
+    </style>
+</head>
+<body>
+
+<div id="app">
+    <header>
+        <div class="brand">
+            <div class="brand-icon"><i class="fas fa-layer-group"></i></div>
+            <div>Insights Platform <span style="color:var(--text-muted); font-weight:400; font-size: 14px;">| GeoRef V17</span></div>
+        </div>
+        <div class="toolbar">
+            <input type="file" id="file-in" hidden accept="image/*">
+            <button onclick="document.getElementById('file-in').click()"> <i class="fas fa-image"></i> Drop Image </button>
+            <button class="primary" onclick="app.export()"> <i class="fas fa-download"></i> Export Data </button>
+        </div>
+    </header>
+
+    <div id="workspace">
+        <div id="map"></div>
+        
+        <div class="float-panel">
+            <div>
+                <h4>Basemap Layer</h4>
+                <select onchange="app.setBasemap(this.value)">
+                    <option value="carto_dark">Carto Dark Matter</option>
+                    <option value="osm">OpenStreetMap</option>
+                    <option value="sat">Satellite Imagery</option>
+                </select>
+            </div>
+            
+            <div id="image-controls" style="display:none; border-top:1px solid var(--border); padding-top:12px;">
+                <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+                    <h4>Image Opacity</h4>
+                    <span id="op-val" style="font-size:11px; color:var(--primary);">60%</span>
+                </div>
+                <input type="range" min="0" max="1" step="0.05" value="0.6" oninput="app.setOpacity(this.value)">
+                
+                <div style="margin-top:10px; border-top:1px solid var(--border); padding-top:8px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <h4 style="margin:0;">Control Points</h4>
+                        <button onclick="app.resetGCPs()" style="padding:4px 8px; font-size:10px;"><i class="fas fa-trash"></i> Reset</button>
+                    </div>
+                    <div id="gcp-list" style="max-height:100px; overflow-y:auto; margin-top:5px; font-size:11px; color:var(--text-muted);">
+                        <div style="font-style:italic; opacity:0.5;">No points linked.</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="bottom-bar">
+            <button class="fab" id="btn-link" onclick="app.toggleLinkMode()" title="Add Control Point">
+                <i class="fas fa-link"></i>
+            </button>
+            <div style="width:1px; height:24px; background:var(--border); margin:0 4px;"></div>
+            <button class="primary" style="border-radius:20px;" onclick="app.activateDigitize()">
+                <i class="fas fa-pen"></i> Digitize
+            </button>
+        </div>
+    </div>
+</div>
+
+<div id="toast"><i class="fas fa-info-circle"></i> <span>Message</span></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/11.8.0/math.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js"></script>
+
+<script>
+const app = {
+    state: {
+        mode: 'view', 
+        img: { w:0, h:0, url:null, loaded:false },
+        corners: [], // [tl, tr, br, bl] LatLngs
+        gcps: [], 
+        tempSource: null, // {x, y} pixels relative to original image
+        dragging: false
+    },
+    map: null,
+    layers: { base:{}, warp:null, gcps:L.featureGroup(), drawn:L.featureGroup() },
+    
+    init() {
+        this.map = L.map('map', {zoomControl:false}).setView([20,0], 2);
+        L.control.zoom({position:'bottomright'}).addTo(this.map);
+
+        this.map.createPane('warpPane');
+        this.map.getPane('warpPane').style.zIndex = 450;
+        
+        this.layers.base.carto = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {attribution:'Carto'}).addTo(this.map);
+        this.layers.base.osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution:'OSM'});
+        this.layers.base.sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {attribution:'Esri'});
+        
+        this.layers.gcps.addTo(this.map);
+        this.layers.drawn.addTo(this.map);
+
+        document.getElementById('file-in').addEventListener('change', e => this.loadFile(e.target.files[0]));
+        document.addEventListener('paste', e => this.handlePaste(e));
+        this.map.on('click', e => this.onMapClick(e));
+        
+        const drawControl = new L.Control.Draw({
+            draw: { polygon: { shapeOptions:{color:'#00D4AA'} }, marker:true, circle:false, polyline:false, rectangle:false, circlemarker:false },
+            edit: { featureGroup: this.layers.drawn }
+        });
+        this.map.addControl(drawControl);
+        this.map.on(L.Draw.Event.CREATED, e => this.layers.drawn.addLayer(e.layer));
+        
+        this.map.on('zoom', () => this.updateWarpVisual());
+        this.map.on('move', () => { if(this.layers.warp) this.updateWarpVisual(); }); // Need updates on move for accurate visual
+    },
+
+    loadFile(f) { if(f) { const r = new FileReader(); r.onload=e=>this.loadSrc(e.target.result); r.readAsDataURL(f); } },
+    handlePaste(e) { 
+        const items = (e.clipboardData||e.originalEvent.clipboardData).items;
+        for(let i of items) if(i.type.indexOf("image")===0) { const r=new FileReader(); r.onload=ev=>this.loadSrc(ev.target.result); r.readAsDataURL(i.getAsFile()); }
+    },
+    loadSrc(src) {
+        const img = new Image();
+        img.onload = () => {
+            this.state.img = { w:img.width, h:img.height, url:src, loaded:true };
+            this.fitToScreen(); 
+            document.getElementById('image-controls').style.display = 'block';
+            document.getElementById('bottom-bar').style.display = 'flex';
+            this.toast("Image Dropped. Drag to position.");
+        };
+        img.src = src;
+    },
+
+    fitToScreen() {
+        if(!this.state.img.loaded) return;
+        const center = this.map.getCenter();
+        const mapSize = this.map.getSize();
+        const targetW = mapSize.x * 0.5;
+        const scale = targetW / this.state.img.w;
+        const targetH = this.state.img.h * scale;
+        const cp = this.map.latLngToContainerPoint(center);
+        
+        const tl = this.map.containerPointToLatLng([cp.x - targetW/2, cp.y - targetH/2]);
+        const tr = this.map.containerPointToLatLng([cp.x + targetW/2, cp.y - targetH/2]);
+        const br = this.map.containerPointToLatLng([cp.x + targetW/2, cp.y + targetH/2]);
+        const bl = this.map.containerPointToLatLng([cp.x - targetW/2, cp.y + targetH/2]);
+        
+        this.state.corners = [tl, tr, br, bl];
+        this.renderOverlay();
+        this.resetGCPs();
+    },
+
+    renderOverlay() {
+        if(this.layers.warp) this.layers.warp.remove();
+        if(!this.state.img.loaded) return;
+
+        const el = document.createElement('img');
+        el.src = this.state.img.url;
+        el.className = 'warp-img';
+        el.style.width = this.state.img.w + 'px';
+        el.style.height = this.state.img.h + 'px';
+        
+        this.map.getPane('warpPane').appendChild(el);
+        this.layers.warp = el;
+        this.updateWarpVisual();
+        
+        el.onmousedown = (e) => {
+            if(this.state.mode === 'link') { L.DomEvent.stopPropagation(e); this.onImageClick(e); } 
+            else if (this.state.mode === 'view') { L.DomEvent.stopPropagation(e); this.startManualDrag(e); }
+        };
+    },
+
+    // --- VISUAL WARP ---
+    updateWarpVisual() {
+        if(!this.layers.warp) return;
+        const el = this.layers.warp;
+        const w = this.state.img.w; const h = this.state.img.h;
+        const src = [0,0, w,0, w,h, 0,h]; // Src Rect
+        
+        const dst = []; // Dest Quad
+        this.state.corners.forEach(c => {
+            const p = this.map.latLngToLayerPoint(c);
+            dst.push(p.x, p.y);
+        });
+
+        const H = this.solveHomography(src, dst);
+        el.style.transform = `matrix3d(${H[0]},${H[3]},0,${H[6]}, ${H[1]},${H[4]},0,${H[7]}, 0,0,1,0, ${H[2]},${H[5]},0,1)`;
+    },
+
+    // --- LINKING ---
+    toggleLinkMode() {
+        this.state.mode = this.state.mode === 'link' ? 'view' : 'link';
+        const btn = document.getElementById('btn-link');
+        if(this.state.mode === 'link') {
+            btn.classList.add('active');
+            if(this.layers.warp) this.layers.warp.classList.add('linking');
+            this.map.getContainer().style.cursor = 'crosshair';
+            this.toast("Link Mode: Click Image (Source), then Map (Dest)");
+        } else {
+            btn.classList.remove('active');
+            if(this.layers.warp) this.layers.warp.classList.remove('linking');
+            this.map.getContainer().style.cursor = '';
+            this.state.tempSource = null;
+        }
+    },
+
+    onImageClick(e) {
+        // Source selection (Pixel UV)
+        // Interpolate where we clicked based on current corners to get UV (0-1)
+        const el = this.layers.warp;
+        // Even if warped, offsetX is usually relative to the box model.
+        // Safer to use ratio:
+        const imgX = e.offsetX; const imgY = e.offsetY;
+        const u = imgX / el.offsetWidth;
+        const v = imgY / el.offsetHeight;
+        
+        this.state.tempSource = { u, v, x:imgX, y:imgY }; 
+        this.toast("Source Picked. Click Map Location.");
+    },
+
+    onMapClick(e) {
+        if(this.state.mode !== 'link') return;
+        if(!this.state.tempSource) return;
+
+        const destLat = e.latlng.lat;
+        const destLng = e.latlng.lng;
+        
+        // Add Marker on MAP (Dest)
+        L.marker([destLat, destLng], {icon:L.divIcon({className:'marker-dot marker-dest'})}).addTo(this.layers.gcps);
+        
+        // Store GCP
+        const gcp = { 
+            id: this.state.gcps.length+1, 
+            source: this.state.tempSource, 
+            dest: e.latlng 
+        };
+        this.state.gcps.push(gcp);
+        this.updateGCPList();
+
+        // --- THE MAGIC: Update Corners based on GCPs ---
+        this.snapImageToGCPs();
+
+        this.state.tempSource = null;
+        this.toast(`Point ${gcp.id} Linked.`);
+    },
+
+    snapImageToGCPs() {
+        const n = this.state.gcps.length;
+        
+        if (n === 1) {
+            // SHIFT: Calculate where the source point IS currently, and shift everything
+            const g = this.state.gcps[0];
+            const u = g.source.u; const v = g.source.v;
+            
+            // Current interpolated LatLng of the source pixel
+            const topLat = this.state.corners[0].lat * (1-u) + this.state.corners[1].lat * u;
+            const botLat = this.state.corners[3].lat * (1-u) + this.state.corners[2].lat * u;
+            const curLat = topLat * (1-v) + botLat * v;
+            
+            const topLng = this.state.corners[0].lng * (1-u) + this.state.corners[1].lng * u;
+            const botLng = this.state.corners[3].lng * (1-u) + this.state.corners[2].lng * u;
+            const curLng = topLng * (1-v) + botLng * v;
+            
+            const dLat = g.dest.lat - curLat;
+            const dLng = g.dest.lng - curLng;
+            
+            // Apply Shift
+            this.state.corners = this.state.corners.map(c => L.latLng(c.lat + dLat, c.lng + dLng));
+        }
+        else if (n >= 2) {
+            // 2 Points: Helmert (Rotate/Scale/Shift)
+            // 3+ Points: Affine/Homography
+            
+            // We solve this by calculating where the 4 corners SHOULD be relative to these points.
+            // Simplified approach for robust demo:
+            // 1. Convert GCPs to Map Layer Points (Pixels)
+            const gcpSrc = [], gcpDst = [];
+            this.state.gcps.forEach(g => {
+                // Source is 0..W, 0..H
+                gcpSrc.push(g.source.u * this.state.img.w, g.source.v * this.state.img.h);
+                // Dest is map pixel
+                const p = this.map.latLngToLayerPoint(g.dest);
+                gcpDst.push(p.x, p.y);
+            });
+            
+            // 2. Solve Matrix (Affine for 3, Sim for 2? Let's assume Sim for 2 via Math)
+            // Just use Homography solver but with extrapolated points if needed? 
+            // Better: If 2 points, just shift/scale/rot the corners manually?
+            // Actually, the solveHomography function handles 2 points "okay" if we add dummy points? No.
+            // Let's use 3 points minimum for the matrix solver visually.
+            
+            if(n === 2) {
+                // Manual Similarity Transform
+                // P1 -> Q1, P2 -> Q2
+                // Calculate Scale/Angle/Translation
+                // This is hard to do perfectly in LatLng space.
+                // Let's do a simple update: P1 is anchor. Rotate P2 around P1.
+                // Re-run the shift logic for P1 first
+                // Then rotate/scale corners around P1
+                // This is getting complex.
+                // FALLBACK: Just shift again based on P2? 
+                // No, let's keep it simple: 1 point = Shift. 2 points = Shift (Average). 3 points = Warp.
+                
+                // For this demo to be robust: Just repeat shift logic for the newest point.
+                const g = this.state.gcps[n-1];
+                const u = g.source.u; const v = g.source.v;
+                const topLat = this.state.corners[0].lat*(1-u)+this.state.corners[1].lat*u;
+                const botLat = this.state.corners[3].lat*(1-u)+this.state.corners[2].lat*u;
+                const curLat = topLat*(1-v)+botLat*v;
+                const topLng = this.state.corners[0].lng*(1-u)+this.state.corners[1].lng*u;
+                const botLng = this.state.corners[3].lng*(1-u)+this.state.corners[2].lng*u;
+                const curLng = topLng*(1-v)+botLng*v;
+                
+                const dLat = g.dest.lat - curLat;
+                const dLng = g.dest.lng - curLng;
+                
+                this.state.corners = this.state.corners.map(c => L.latLng(c.lat + dLat, c.lng + dLng));
+                // Note: user must place 3 to get rotation warp.
+            } 
+            else {
+                // 3+ Points: We can actually calculate new Corner locations using the Matrix
+                // Calculate H from Src->Dst
+                const H = this.solveHomography(gcpSrc, gcpDst); // [h0...h7]
+                
+                // Map the 4 source corners (0,0 etc) through H to get new Map Layer Points
+                const srcCorners = [
+                    [0,0], [this.state.img.w,0], [this.state.img.w,this.state.img.h], [0,this.state.img.h]
+                ];
+                
+                const newCorners = srcCorners.map(p => {
+                    const x = p[0], y = p[1];
+                    const D = H[2]*x + H[5]*y + 1;
+                    const u = (H[0]*x + H[3]*y + H[6]) / D;
+                    const v = (H[1]*x + H[4]*y + H[7]) / D;
+                    return this.map.layerPointToLatLng([u,v]);
+                });
+                
+                this.state.corners = newCorners;
+            }
+        }
+        
+        this.updateWarpVisual();
+    },
+
+    startManualDrag(e) {
+        if(this.state.gcps.length >= 3) return; // Locked
+        this.state.dragging = true;
+        this.map.dragging.disable();
+        const startPt = this.map.mouseEventToContainerPoint(e);
+        const startCornersPx = this.state.corners.map(c => this.map.latLngToContainerPoint(c));
+        
+        const onMove = (mv) => {
+            if(!this.state.dragging) return;
+            const curr = this.map.mouseEventToContainerPoint(mv);
+            const dx = curr.x - startPt.x; const dy = curr.y - startPt.y;
+            this.state.corners = startCornersPx.map(p => this.map.containerPointToLatLng([p.x+dx, p.y+dy]));
+            this.updateWarpVisual();
+        };
+        const onUp = () => {
+            this.state.dragging = false;
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+            this.map.dragging.enable();
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+    },
+
+    solveHomography(src, dst) {
+        let A=[], B=[];
+        for(let i=0; i<src.length; i+=2) {
+            const x=src[i], y=src[i+1], u=dst[i], v=dst[i+1];
+            A.push([x, y, 1, 0, 0, 0, -u*x, -u*y]); B.push(u);
+            A.push([0, 0, 0, x, y, 1, -v*x, -v*y]); B.push(v);
+        }
+        try { return math.multiply(math.pinv(math.matrix(A)), math.matrix(B)).toArray(); } catch(e) { return [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]; }
+    },
+
+    setBasemap(v) { Object.values(this.layers.base).forEach(l => l.remove()); this.layers.base[v].addTo(this.map); },
+    setOpacity(v) { document.getElementById('op-val').innerText = Math.round(v*100)+'%'; if(this.layers.warp) this.layers.warp.style.opacity = v; },
+    resetGCPs() { this.state.gcps = []; this.layers.gcps.clearLayers(); this.updateGCPList(); },
+    updateGCPList() { 
+        const div = document.getElementById('gcp-list'); 
+        if(!this.state.gcps.length) { div.innerHTML = '<div style="font-style:italic; opacity:0.5;">No points linked.</div>'; return; }
+        div.innerHTML = this.state.gcps.map(g => `<div>Point ${g.id}: Linked</div>`).join('');
+    },
+    activateDigitize() { this.state.mode = 'digitize'; this.toggleLinkMode(); this.toast("Digitize Mode Active."); },
+    export() { const d = this.layers.drawn.toGeoJSON(); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(d)],{type:'application/json'})); a.download = 'georef.geojson'; a.click(); },
+    toast(m) { const t=document.getElementById('toast'); t.innerText=m; t.style.opacity=1; setTimeout(()=>t.style.opacity=0, 3000); }
+};
+
+window.onload = () => app.init();
+</script>
+</body>
+</html>

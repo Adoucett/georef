@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Quick Georeferencer & Digitizer</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    
+    <style>
+        body, html { height: 100%; margin: 0; overflow: hidden; font-family: 'Segoe UI', sans-serif; }
+        
+        /* Layout */
+        #container { display: flex; height: 100vh; width: 100vw; }
+        
+        /* Left Panel: Raw Image */
+        #image-panel {
+            flex: 1;
+            background: #2c3e50;
+            position: relative;
+            overflow: hidden;
+            border-right: 2px solid #ddd;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: crosshair;
+        }
+        #source-image {
+            max-width: 95%;
+            max-height: 95%;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            display: none; /* Hidden until upload */
+            user-select: none;
+        }
+        #upload-placeholder {
+            color: white;
+            text-align: center;
+        }
+
+        /* Right Panel: Map */
+        #map { flex: 1; height: 100%; }
+
+        /* Floating UI Controls */
+        #controls {
+            position: absolute;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 2000;
+            background: white;
+            padding: 10px 20px;
+            border-radius: 50px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .marker-label {
+            background: rgba(255, 255, 255, 0.9);
+            border: 1px solid #333;
+            border-radius: 50%;
+            width: 20px;
+            height: 20px;
+            text-align: center;
+            font-size: 12px;
+            font-weight: bold;
+            line-height: 18px;
+        }
+
+        /* Image Marker (CSS-based on raw image) */
+        .img-marker {
+            position: absolute;
+            width: 12px;
+            height: 12px;
+            background: red;
+            border: 2px solid white;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+        }
+
+        /* Status Bar */
+        #status-bar {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            background: rgba(0,0,0,0.8);
+            color: white;
+            padding: 5px 20px;
+            font-size: 0.9rem;
+            z-index: 3000;
+            display: flex;
+            justify-content: space-between;
+        }
+    </style>
+</head>
+<body>
+
+<div id="controls">
+    <input type="file" id="img-upload" accept="image/*" style="display:none">
+    <button class="btn btn-primary btn-sm rounded-pill" onclick="document.getElementById('img-upload').click()">
+        <i class="fas fa-upload"></i> Upload Image
+    </button>
+
+    <div class="vr"></div>
+
+    <div class="btn-group" role="group">
+        <input type="radio" class="btn-check" name="mode" id="mode-gcp" autocomplete="off" checked>
+        <label class="btn btn-outline-danger btn-sm" for="mode-gcp">1. Add Control Points</label>
+
+        <input type="radio" class="btn-check" name="mode" id="mode-draw" autocomplete="off" disabled>
+        <label class="btn btn-outline-success btn-sm" for="mode-draw">2. Digitize & Extract</label>
+    </div>
+
+    <div class="vr"></div>
+
+    <button class="btn btn-dark btn-sm rounded-pill" onclick="exporter.copyGeoJSON()">
+        <i class="fas fa-copy"></i> Copy GeoJSON
+    </button>
+    <button class="btn btn-dark btn-sm rounded-pill" onclick="exporter.downloadGeoJSON()">
+        <i class="fas fa-download"></i> Download
+    </button>
+</div>
+
+<div id="container">
+    <div id="image-panel">
+        <div id="upload-placeholder">
+            <h3>No Image Loaded</h3>
+            <p>Upload a map image to start georeferencing.</p>
+        </div>
+        <img id="source-image" src="" alt="Source">
+        <div id="img-markers-layer" style="position:absolute; top:0; left:0; width:0; height:0;"></div>
+    </div>
+    <div id="map"></div>
+</div>
+
+<div id="status-bar">
+    <span id="status-text">Waiting for upload...</span>
+    <span id="coords-text"></span>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/11.8.0/math.js"></script> 
+
+<script>
+/**
+ * APP STATE
+ */
+const state = {
+    mode: 'gcp', // 'gcp' or 'draw'
+    gcps: [],    // Array of { id, img: {x,y}, map: {lat,lng} }
+    tempGcp: null, // Used when building a pair
+    drawnFeatures: [], // Array of GeoJSON features
+    affineMatrix: null, // The calculated transformation matrix
+    imageDims: { w: 0, h: 0 }
+};
+
+// DOM Elements
+const imgPanel = document.getElementById('image-panel');
+const sourceImg = document.getElementById('source-image');
+const imgLayer = document.getElementById('img-markers-layer');
+const statusText = document.getElementById('status-text');
+
+/**
+ * MAP SETUP
+ */
+const map = L.map('map').setView([0, 0], 2);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+const mapFeatureGroup = L.featureGroup().addTo(map); // For GCP markers
+const drawnItems = L.featureGroup().addTo(map); // For digitized shapes
+
+/**
+ * IMAGE UPLOAD HANDLING
+ */
+document.getElementById('img-upload').addEventListener('change', function(e) {
+    const file = e.target.files[0];
+    if(!file) return;
+    
+    const reader = new FileReader();
+    reader.onload = function(event) {
+        sourceImg.src = event.target.result;
+        sourceImg.style.display = 'block';
+        document.getElementById('upload-placeholder').style.display = 'none';
+        
+        sourceImg.onload = function() {
+            state.imageDims = { w: sourceImg.naturalWidth, h: sourceImg.naturalHeight };
+            resetApp();
+            statusText.textContent = "Mode: Add Control Points. Click a point on the Image, then the corresponding point on the Map.";
+        }
+    };
+    reader.readAsDataURL(file);
+});
+
+function resetApp() {
+    state.gcps = [];
+    state.drawnFeatures = [];
+    state.affineMatrix = null;
+    mapFeatureGroup.clearLayers();
+    drawnItems.clearLayers();
+    imgLayer.innerHTML = '';
+    document.getElementById('mode-draw').disabled = true;
+    document.getElementById('mode-gcp').click();
+}
+
+/**
+ * MODE SWITCHING
+ */
+document.querySelectorAll('input[name="mode"]').forEach(r => {
+    r.addEventListener('change', (e) => {
+        state.mode = e.target.id === 'mode-gcp' ? 'gcp' : 'draw';
+        if(state.mode === 'draw') {
+            calculateAffineTransform();
+            statusText.textContent = "Mode: Digitize. Click on the image to trace. Double click (or click nearby) to finish polygon.";
+        } else {
+            statusText.textContent = "Mode: GCP. Add more control points to refine accuracy.";
+        }
+    });
+});
+
+/**
+ * INTERACTION: IMAGE CLICK
+ */
+sourceImg.addEventListener('click', (e) => {
+    const rect = sourceImg.getBoundingClientRect();
+    // Calculate pixel coordinates relative to original image size
+    const scaleX = sourceImg.naturalWidth / rect.width;
+    const scaleY = sourceImg.naturalHeight / rect.height;
+    
+    const x = (e.clientX - rect.left) * scaleX;
+    const y = (e.clientY - rect.top) * scaleY;
+
+    // Visual placement on DOM (scaled)
+    const domX = e.clientX - rect.left + sourceImg.offsetLeft; // Adjust for panel centering if needed
+    // Actually, easier to position relative to image container if we handle offsets correctly.
+    // Let's use simple percentage for the marker overlay to match the image responsiveness.
+    const pctX = (x / sourceImg.naturalWidth) * 100;
+    const pctY = (y / sourceImg.naturalHeight) * 100;
+
+    if (state.mode === 'gcp') {
+        handleAddGcpImageStep(x, y, pctX, pctY);
+    } else if (state.mode === 'draw') {
+        handleDigitizeStep(x, y);
+    }
+});
+
+/**
+ * INTERACTION: MAP CLICK
+ */
+map.on('click', (e) => {
+    if (state.mode === 'gcp') {
+        handleAddGcpMapStep(e.latlng);
+    }
+});
+
+/**
+ * LOGIC: GCP MANAGEMENT
+ */
+function handleAddGcpImageStep(x, y, pctX, pctY) {
+    if (state.tempGcp) {
+        alert("Finish the current point on the Map first!");
+        return;
+    }
+    
+    const id = state.gcps.length + 1;
+    
+    // create visual marker on image
+    const el = document.createElement('div');
+    el.className = 'img-marker';
+    el.style.left = pctX + '%';
+    el.style.top = pctY + '%';
+    el.id = `gcp-img-${id}`;
+    el.innerHTML = `<div style="position:absolute; top:-20px; left:10px; color:white; font-weight:bold; text-shadow:1px 1px 1px black;">${id}</div>`;
+    
+    // Append to container (we need a container that wraps the image exactly or use the panel)
+    // The img-markers-layer is inside image-panel. We need to position it exactly over the image.
+    // Simplified: Position relative to panel? No, image resizes. 
+    // Trick: Put marker inside a container that matches image size. 
+    // For this prototype, we will float them on the panel using absolute positioning calculated from the click event relative to the panel.
+    
+    // Re-calculating for pure DOM positioning
+    // We already have pctX/pctY which are relative to the image content.
+    // We need to apply these % to the image element's current dimensions.
+    
+    // Better approach for overlay: The #image-panel centers the image.
+    // We will append to a wrapper.
+    // For now, let's just append to #image-panel and set left/top based on mouse event to be "Quick".
+    
+    // Actually, let's use the 'img-markers-layer' which we will size to match the image dynamically?
+    // Let's just use the mouse click coordinates on the panel for the DOM element.
+    const panelRect = imgPanel.getBoundingClientRect();
+    const clickX = event.clientX - panelRect.left;
+    const clickY = event.clientY - panelRect.top;
+
+    el.style.left = clickX + 'px';
+    el.style.top = clickY + 'px';
+    el.style.position = 'absolute';
+    
+    imgPanel.appendChild(el);
+
+    state.tempGcp = {
+        id: id,
+        img: { x: x, y: y },
+        domEl: el
+    };
+    
+    statusText.textContent = `Point ${id} set on Image. Now click the location on the Map.`;
+}
+
+function handleAddGcpMapStep(latlng) {
+    if (!state.tempGcp) {
+        alert("Click a point on the Image first!");
+        return;
+    }
+    
+    // Add marker to map
+    L.marker(latlng).addTo(mapFeatureGroup)
+        .bindTooltip(`GCP ${state.tempGcp.id}`, {permanent: true, direction: 'right'});
+
+    state.tempGcp.map = { lat: latlng.lat, lng: latlng.lng };
+    state.gcps.push(state.tempGcp);
+    state.tempGcp = null;
+    
+    statusText.textContent = "Point linked! Add another pair (need 3 minimum).";
+    
+    if (state.gcps.length >= 3) {
+        document.getElementById('mode-draw').disabled = false;
+        // Auto-calculate to show potential error
+        calculateAffineTransform(true); // true = silent/preview
+    }
+}
+
+/**
+ * LOGIC: AFFINE TRANSFORM MATH
+ * Solves: 
+ * lat = A*x + B*y + C
+ * lng = D*x + E*y + F
+ */
+function calculateAffineTransform(silent = false) {
+    if (state.gcps.length < 3) return;
+
+    // Prepare matrices for Least Squares
+    // X matrix: [ [x1, y1, 1], [x2, y2, 1], ... ]
+    // Y_lat matrix: [ lat1, lat2, ... ]
+    // Y_lng matrix: [ lng1, lng2, ... ]
+
+    const X = state.gcps.map(p => [p.img.x, p.img.y, 1]);
+    const Y_lat = state.gcps.map(p => p.map.lat);
+    const Y_lng = state.gcps.map(p => p.map.lng);
+
+    // Using math.js for matrix operations: Weights = (X^T * X)^-1 * X^T * Y
+    try {
+        const X_mat = math.matrix(X);
+        const Xt_mat = math.transpose(X_mat);
+        const XtX = math.multiply(Xt_mat, X_mat);
+        const XtX_inv = math.inv(XtX);
+        const XtX_inv_Xt = math.multiply(XtX_inv, Xt_mat);
+
+        const Coeffs_lat = math.multiply(XtX_inv_Xt, Y_lat).toArray(); // [A, B, C]
+        const Coeffs_lng = math.multiply(XtX_inv_Xt, Y_lng).toArray(); // [D, E, F]
+
+        state.affineMatrix = {
+            lat: Coeffs_lat,
+            lng: Coeffs_lng
+        };
+        
+        if(!silent) console.log("Affine Matrix Calculated", state.affineMatrix);
+
+    } catch (err) {
+        console.error("Matrix Calculation Failed (Collinear points?)", err);
+        if(!silent) alert("Could not calculate transform. Ensure points are not in a straight line.");
+    }
+}
+
+function imgToLatLng(x, y) {
+    if (!state.affineMatrix) return null;
+    const C = state.affineMatrix;
+    // lat = A*x + B*y + C[2]
+    const lat = C.lat[0] * x + C.lat[1] * y + C.lat[2];
+    const lng = C.lng[0] * x + C.lng[1] * y + C.lng[2];
+    return [lat, lng];
+}
+
+/**
+ * LOGIC: DIGITIZING
+ */
+let currentPoly = [];
+let currentPolyLayer = null;
+
+function handleDigitizeStep(x, y) {
+    const latlngArr = imgToLatLng(x, y);
+    if (!latlngArr) return;
+    
+    const latlng = L.latLng(latlngArr[0], latlngArr[1]);
+    
+    // Add to current polygon path
+    currentPoly.push(latlng);
+    
+    // Visualize on Map immediately
+    if (currentPolyLayer) {
+        map.removeLayer(currentPolyLayer);
+    }
+    
+    // If it's the first point, just a marker
+    if (currentPoly.length === 1) {
+        currentPolyLayer = L.circleMarker(latlng, {color: '#00ff00'}).addTo(drawnItems);
+    } else {
+        // Draw line/poly
+        currentPolyLayer = L.polyline(currentPoly, {color: '#00ff00', weight: 3}).addTo(drawnItems);
+    }
+    
+    // Create visual marker on image (temporary trace)
+    const panelRect = imgPanel.getBoundingClientRect();
+    const el = document.createElement('div');
+    el.style.width = '4px'; el.style.height = '4px'; el.style.background = '#00ff00';
+    el.style.position = 'absolute';
+    el.style.left = (event.clientX - panelRect.left) + 'px';
+    el.style.top = (event.clientY - panelRect.top) + 'px';
+    imgPanel.appendChild(el);
+    
+    statusText.textContent = `Tracing... (${currentPoly.length} points). Right-click image to close polygon.`;
+}
+
+// Right click on image to finish polygon
+imgPanel.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    if(state.mode === 'draw' && currentPoly.length > 2) {
+        finishPolygon();
+    }
+});
+
+function finishPolygon() {
+    // Close the shape on map
+    map.removeLayer(currentPolyLayer);
+    const polygon = L.polygon(currentPoly, {color: '#00ff00'}).addTo(drawnItems);
+    
+    // Convert to GeoJSON Feature
+    const feature = polygon.toGeoJSON();
+    state.drawnFeatures.push(feature);
+    
+    currentPoly = [];
+    currentPolyLayer = null;
+    
+    // Clear temp trace dots on image? (Optional, let's leave them for reference or clear)
+    // imgPanel.innerHTML = ... (Too destructive)
+    
+    alert("Polygon extracted!");
+    statusText.textContent = "Polygon saved. Continue drawing or Export.";
+}
+
+/**
+ * EXPORT
+ */
+const exporter = {
+    getGeoJSON: () => {
+        const fc = {
+            type: "FeatureCollection",
+            features: state.drawnFeatures
+        };
+        return JSON.stringify(fc, null, 2);
+    },
+    
+    copyGeoJSON: () => {
+        if(state.drawnFeatures.length === 0) return alert("No features drawn yet.");
+        navigator.clipboard.writeText(exporter.getGeoJSON())
+            .then(() => alert("GeoJSON copied to clipboard!"))
+            .catch(err => alert("Failed to copy"));
+    },
+    
+    downloadGeoJSON: () => {
+        if(state.drawnFeatures.length === 0) return alert("No features drawn yet.");
+        const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(exporter.getGeoJSON());
+        const anchor = document.createElement('a');
+        anchor.setAttribute("href", dataStr);
+        anchor.setAttribute("download", "extracted_data.json");
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+    }
+};
+
+</script>
+</body>
+</html>
